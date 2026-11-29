@@ -369,6 +369,8 @@ npm run build
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — design, routing, storage, security.
 - [`ROADMAP.md`](ROADMAP.md) — what is next.
 - [`docs/REQUEST-KINDS.md`](docs/REQUEST-KINDS.md) — request classification.
+- [`docs/COMPARISON.md`](docs/COMPARISON.md) — how it compares to ccusage, Langfuse,
+  Helicone/Portkey, rtk and the OTel conventions, and what we could borrow.
 - [`VISION.md`](VISION.md) — why this exists.
 
 ## License
