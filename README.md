@@ -133,6 +133,7 @@ aap pricing [list|check|suggest]
 aap commands              # shell commands by token cost
 aap sessions              # captured sessions
 aap compare --by model    # aggregate model/harness/kind/project comparison
+aap report <session-id>   # one self-contained HTML file (--out, --open)
 aap export <session-id>   # Markdown/JSON session report
 ```
 
@@ -144,6 +145,7 @@ time.
 ### Share and inspect
 
 ```bash
+aap report <session-id>           # single-file HTML report (--out, --open)
 aap export <session-id>           # Markdown (--json for JSON)
 aap compare --by model --json     # machine-readable aggregate
 aap search "zeta port race"       # search prompts/responses/tools/errors
