@@ -354,3 +354,50 @@ an npm package is a one-day fix.
 So: **if effort were free, build the core in Go with the dashboard embedded as static
 assets, ship one binary, and keep the data formats/MCP contract stable. Do not build a
 Go library instead; build the app.**
+
+---
+
+## 13. What exactly would be better: speed or reliability?
+
+**Reliability and distribution, not raw speed.** The local profiler is I/O-bound
+(streaming bytes, SQLite writes, JSON/SSE parsing); both Node and Go are fast enough.
+Go would win on the failure modes around installing and running the tool.
+
+### Expected wins
+
+| Area                    | Expected improvement | Why                                                                                                                                              |
+| ----------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Install                 | **Large**            | One static binary. No Node version matrix, no npm 404, no `better-sqlite3` ABI/prebuild/node-gyp, no postinstall scripts.                        |
+| Cross-platform          | **Large**            | `GOOS/GOARCH` cross-compiles; no per-OS native module builds. Windows stops being a special case.                                                |
+| Operational reliability | **Moderate**         | One process, one toolchain, explicit `context` cancellation/timeouts, no event-loop/native-module interactions, easier signal/shutdown handling. |
+| Startup                 | **Small–moderate**   | Go binary starts in tens of ms; Node pays runtime startup. Nice for a CLI, not the main reason.                                                  |
+| Memory                  | **Moderate**         | Lower baseline RSS; matters when the proxy runs all day.                                                                                         |
+| Proxy concurrency       | **Moderate**         | Goroutines make many concurrent streams/backpressure simpler. Your single-user workload rarely stresses this.                                    |
+| Supply chain            | **Moderate**         | Fewer runtime dependencies and no npm lifecycle scripts. Still has Go modules, so not zero.                                                      |
+| Debuggability           | **Mixed**            | `pprof`, race detector, single binary; but a smaller ecosystem for some JSON/SSE edge cases and less familiar to JS contributors.                |
+
+### Where Go is not automatically better
+
+- **SQLite speed:** `better-sqlite3` is C and very fast. Pure-Go `modernc.org/sqlite`
+  is convenient (no cgo) but can be slower. A Go rewrite could be _slower_ on heavy
+  parsing/indexing unless it uses cgo SQLite.
+- **Parsing speed:** JSON/SSE/zstd parsing is comparable; this is not a CPU-bound app.
+- **Dev velocity:** TypeScript is faster for iterating on the analysis rules and the
+  static dashboard. Go is stricter and more verbose.
+- **npm/npx reach:** `npx ai-agent-profiler` is the lowest-friction trial path for the
+  target user. A Go binary needs Homebrew/curl/`go install`.
+- **Native failures:** Node’s problem here is packaging/`better-sqlite3`, not Node
+  itself. A `node:sqlite` fallback + lazy store removes most of that advantage.
+
+### The real ranking
+
+1. **Install/release reliability** — biggest Go win.
+2. **Cross-platform operations** — second.
+3. **Startup/memory** — real but secondary.
+4. **Raw throughput** — not a reason; the workload is I/O-bound.
+5. **Algorithmic correctness / analysis quality** — unchanged by language.
+
+So the honest answer: **Go would make the tool easier and more predictable to ship and
+run. It would not make the AI profiling materially smarter or the model calls faster.**
+If the npm install can be fixed with a lazy store and `node:sqlite`, that captures most
+of the reliability win for a fraction of the cost.
