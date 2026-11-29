@@ -4,6 +4,7 @@ import { ConfigError, loadConfig } from "../config/index.js";
 import { advise } from "./advise.js";
 import { analyzeClaude } from "./analyze-claude.js";
 import { checkRegressions } from "./check.js";
+import { cleanup } from "./cleanup.js";
 import { commands } from "./commands.js";
 import { compareSessions } from "./compare.js";
 import { doctor } from "./doctor.js";
@@ -52,6 +53,7 @@ Usage:
   aap import           Import agent-native transcripts (Claude Code, opencode) into search
   aap search <query>   Search indexed history (prompts, responses, tools, errors)
   aap sessions         List captured sessions (rm <id> to delete)
+  aap cleanup          Delete old/empty/orphaned data (default 90 days; --dry-run)
   aap health [id]      Session health and issue detection (cache, errors, harness)
   aap advise           Cross-session priorities (what to fix first)
   aap commands         Break down shell commands by token cost
@@ -97,6 +99,9 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "search":
       searchCli(argv.slice(1));
+      return;
+    case "cleanup":
+      cleanup(argv.slice(1));
       return;
     case "sessions":
       sessions(argv.slice(1));

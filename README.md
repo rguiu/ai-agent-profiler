@@ -152,6 +152,22 @@ aap config                        # print resolved config
 aap --version
 ```
 
+## Data hygiene
+
+`aap` never deletes on its own — traces and sessions stay until you ask. When
+the store gets large:
+
+```bash
+aap cleanup --dry-run                 # show what would go (nothing is deleted)
+aap cleanup --older-than 90d          # sessions untouched for 90 days
+aap cleanup --keep 200                # keep the 200 most recent sessions
+aap cleanup --empty --orphaned        # zero-request sessions, stray trace files
+```
+
+The age default is 90 days, deliberately longer than Claude Code's 30-day
+transcript retention: whatever still exists is worth keeping. Deleting a
+session also removes its trace files and its search-index chunks.
+
 ## Cost and pricing
 
 Cost precedence is fixed:
