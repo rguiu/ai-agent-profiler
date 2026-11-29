@@ -49,7 +49,7 @@ Usage:
   aap pricing          Inspect the cost model (list | check | suggest)
   aap usage [--days N] Daily/model spend summary (ccusage-style)
   aap index [--all]    Build the full-text search index from captured traces
-  aap import           Import agent-native transcripts (Claude Code, opencode) into search
+  aap import           Import agent transcripts (Claude Code, opencode, Codex, Gemini)
   aap search <query>   Search indexed history (prompts, responses, tools, errors)
   aap sessions         List captured sessions (rm <id> to delete)
   aap health [id]      Session health and issue detection (cache, errors, harness)

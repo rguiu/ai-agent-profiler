@@ -216,7 +216,13 @@ export function itemsFromMessage(
   for (const block of asArray(msg.content)) {
     const b = asRecord(block);
     if (!b) continue;
-    if (b.type === "text" || b.type === "thinking") {
+    if (
+      b.type === "text" ||
+      b.type === "thinking" ||
+      // Codex rollout messages use input_text / output_text blocks.
+      b.type === "input_text" ||
+      b.type === "output_text"
+    ) {
       const text = asString(b.text) ?? asString(b.thinking) ?? "";
       items.push({
         kind: textKind,
