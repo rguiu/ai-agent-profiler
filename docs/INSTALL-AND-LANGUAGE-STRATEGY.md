@@ -1,0 +1,303 @@
+# Install strategy and Go/Rust evaluation
+
+> Scope: issue [#41](https://github.com/rguiu/ai-agent-profiler/issues/41) —
+> `npm install -g ai-agent-profiler` returns 404 — plus the question: would a Go
+> library, or a Go/Rust rewrite, make more sense?
+>
+> Status: plan, 2026-11-29.
+
+---
+
+## 1. Why #41 happens
+
+The package was never published. `npm view ai-agent-profiler` returns 404 because
+there is no package by that name on the registry, not because the user's Node/npm is
+broken. The README previously advertised the npm command before the first release.
+
+Two independent problems need solving:
+
+1. **Distribution:** publish the package and verify a clean install.
+2. **Install robustness:** a native dependency (`better-sqlite3`) and a Node version
+   matrix can still turn a successful publish into a failed install.
+
+The issue reporter is on **Linux + Node v26.8.2**. `better-sqlite3@12.11.1` declares
+support for Node 20–26, so this is likely publish-only, but it must be tested on a
+clean Node 26 container before closing the issue.
+
+---
+
+## 2. What “install” should mean
+
+Support these paths, in order:
+
+| Path              | Command                                                   | Who it is for                     |
+| ----------------- | --------------------------------------------------------- | --------------------------------- |
+| npm global        | `npm install -g ai-agent-profiler`                        | default user                      |
+| npx               | `npx ai-agent-profiler --version` / `... demo`            | try before install                |
+| source            | `git clone … && npm install && npm run build && npm link` | contributors / current workaround |
+| standalone binary | `curl -fsSL …/install.sh \| sh`                           | users without Node, later         |
+| Homebrew          | `brew install rguiu/tap/aap`                              | macOS users, after binaries       |
+| Docker            | `docker run ghcr.io/rguiu/aap`                            | CI and remote benchmarks          |
+| GitHub Action     | `aap check --baseline --current`                          | teams                             |
+
+The immediate goal is the first two. Everything below that is follow-up distribution.
+
+---
+
+## 3. P0 — publish and verify (1–2 days)
+
+### 3.1 Pre-flight
+
+```bash
+npm whoami
+npm view ai-agent-profiler          # 404 = name still available; publish soon
+npm run build
+npm pack --dry-run                  # inspect contents and size
+node dist/cli/aap.js --version
+node dist/cli/aap.js help
+```
+
+Checklist:
+
+- [ ] `package.json`: `name`, `version`, `bin.aap`, `repository`, `homepage`, `bugs`,
+      `publishConfig.access = "public"`, `prepublishOnly = "npm run build"`.
+- [ ] `dist/cli/aap.js` is executable and has the shebang.
+- [ ] `config.example.toml`, `web/`, and `dist/` are in the tarball.
+- [ ] No tests, source maps, or local configs in the tarball. Current tarball is
+      ~180 files / ~679 KB; consider excluding `dist/**/*.d.ts` to get under ~100 files.
+- [ ] `README` install section matches reality (source first until publish).
+- [ ] `aap --version` works without a config file.
+- [ ] `aap --version` works without `better-sqlite3` loaded (see §4).
+
+### 3.2 Publish
+
+For the first publish, from a logged-in shell with 2FA:
+
+```bash
+npm publish --access public
+```
+
+Then verify:
+
+```bash
+npm view ai-agent-profiler version
+npm view ai-agent-profiler dist.tarball
+npx ai-agent-profiler@0.1.0 --version
+```
+
+Prefer `npm publish --provenance` from GitHub Actions after the first manual publish;
+provenance ties the tarball to a public repo/commit. Do not add `postinstall`
+compilation.
+
+### 3.3 Clean-install matrix (required before closing #41)
+
+Use disposable containers/CI:
+
+| OS          | Node           | Command                                                     |
+| ----------- | -------------- | ----------------------------------------------------------- |
+| Ubuntu      | 20, 22, 24, 26 | `npm i -g ai-agent-profiler && aap --version && aap doctor` |
+| macOS       | 22, 24, 26     | same                                                        |
+| Windows WSL | 22, 24         | same                                                        |
+
+Also test the issue’s exact case: **Linux + Node 26.8.2**.
+
+If `better-sqlite3` has no prebuild for a Node ABI, npm falls back to `node-gyp`
+(Python + compiler). That must not be the first-run experience.
+
+---
+
+## 4. P1 — remove the native-install cliff
+
+`src/store/store.ts` imports `better-sqlite3` at module load. That means a failed
+native module can break `aap --version`, `aap help`, and `aap doctor` before the user
+can diagnose anything.
+
+### 4.1 Make the store lazy, and make doctor useful
+
+- Load the SQLite backend only in commands that need storage (`serve`, `parse`,
+  `sessions`, `health`, `advise`, `usage`, `pricing check`, MCP).
+- `aap --version`, `aap help`, and `aap doctor` must work with a broken/missing
+  native module.
+- `aap doctor` reports: SQLite backend, load error, Node ABI, data-dir permissions,
+  and the exact fix.
+
+### 4.2 Choose a SQLite backend strategy
+
+Options, best first:
+
+1. **Keep `better-sqlite3`, but pin a version with Node 20–26 prebuilds and test it
+   in CI.** Smallest change; no schema rewrite.
+2. **Add a `node:sqlite` backend on Node 22+** behind `AAP_SQLITE=node`, and use it as
+   an automatic fallback if `better-sqlite3` fails to load. `node:sqlite` is built into
+   current Node, so install needs no compiler and no native package. The store API is
+   small enough to adapt (`DatabaseSync`).
+3. **Drop Node 20 and require Node 22+.** Node 20 is out of maintenance in 2026; this
+   also gives zstd and `node:sqlite`. Decide explicitly, then update `engines`.
+
+Do not add a `postinstall` build step. It is the fastest way to fail on a clean machine.
+
+### 4.3 Tarball runtime check
+
+Add a publish smoke job that installs from the packed tarball, not the workspace:
+
+```bash
+npm pack
+docker run --rm -v "$PWD/ai-agent-profiler-*.tgz:/tmp/aap.tgz" node:26 \
+  sh -lc 'npm i -g /tmp/aap.tgz && aap --version && aap doctor'
+```
+
+---
+
+## 5. P1 — release engineering
+
+- GitHub Actions: test on Node 20/22/24/26 (Linux/macOS), `npm pack --dry-run`,
+  install from tarball, then publish on tag with `--provenance` and OIDC.
+- Use npm trusted publishing (no long-lived token in the repo).
+- Add a release checklist: version bump, changelog, tag, publish, smoke test,
+  GitHub Release, update README/issue.
+- Keep MIT and the current package name.
+- Rollback: `npm deprecate ai-agent-profiler@0.1.0 "…"`; npm does not allow reusing a
+  version, so publish a patch.
+
+---
+
+## 6. P2 — alternative install channels
+
+| Channel             | Why                              | Dependency                                                                                                   |
+| ------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Standalone binaries | no Node, single file, easy trust | SQLite must be embedded; `better-sqlite3` complicates Node SEA/Bun; `node:sqlite` or a Go/Rust rewrite helps |
+| Homebrew tap        | macOS default                    | binaries first                                                                                               |
+| Docker image        | CI, remote benchmarks            | no local proxy convenience                                                                                   |
+| GitHub Action       | team/CI wedge                    | `aap check` already exists                                                                                   |
+| WSL-only Windows    | avoid native Windows packaging   | document explicitly                                                                                          |
+
+A Go or Rust rewrite is the cleanest route to a single static binary, but it is a
+much larger decision than fixing the npm publish.
+
+---
+
+## 7. “Alternative as a Go library?” — clarify the ask
+
+There are two different ideas:
+
+### 7.1 A Go library for embedding the profiler
+
+A Go package such as:
+
+```go
+p, _ := profiler.New(profiler.Config{DataDir: "~/.aap/data"})
+http.ListenAndServe(":8080", p.Handler())
+```
+
+It would expose:
+
+- `Handler` / `ReverseProxy` for capture;
+- `Store` (SQLite) and `ParseTrace`;
+- `SessionHealth`, `Advice`, `Compare` (pure analysis);
+- an MCP server;
+- a static dashboard.
+
+**Does this solve #41?** No. It helps Go developers who want to embed profiling in
+their own agent/runtime. It does not help a user who only has npm. It is a second
+surface to maintain and has no demonstrated demand.
+
+**Verdict:** do not build it now. If a Go agent/runtime wants the data, they can read
+the raw NDJSON/SQLite format or use the MCP server. Revisit only with a concrete
+consumer.
+
+### 7.2 A Go rewrite (single binary)
+
+This _does_ solve install: `aap` becomes one static binary with no Node, no npm, and
+no native module. But it is a rewrite, not a library.
+
+---
+
+## 8. Go vs Rust — decision analysis
+
+Current codebase: TypeScript/Node, ~23k lines, 47 test files, proxy + SQLite + static
+UI + MCP + analysis + benchmarks.
+
+| Axis                  | Stay TypeScript                                                       | Go rewrite                            | Rust rewrite                    |
+| --------------------- | --------------------------------------------------------------------- | ------------------------------------- | ------------------------------- |
+| Install               | npm + native module risk; fixed by publish + `node:sqlite`/lazy store | one static binary; easiest install    | one static binary; easy install |
+| HTTP/SSE proxy        | good                                                                  | excellent (`net/http`, `httputil`)    | excellent (hyper/axum)          |
+| SQLite                | `better-sqlite3` native or `node:sqlite`                              | `modernc.org/sqlite` (pure Go) or cgo | `rusqlite` (bundled SQLite)     |
+| zstd/gzip/SSE parsing | good (Node zlib)                                                      | good (klauspost/compress)             | good                            |
+| MCP server            | official TS SDK                                                       | official Go SDK                       | Rust SDK exists, less mature    |
+| Dashboard             | static JS, unchanged                                                  | static JS, unchanged                  | static JS, unchanged            |
+| Dev velocity          | fastest for this codebase                                             | medium                                | slowest                         |
+| Runtime footprint     | Node + native module                                                  | small single binary                   | small single binary             |
+| Concurrency           | fine                                                                  | strong, simple                        | strong, more complex async      |
+| Safety                | good                                                                  | memory-safe                           | memory-safe + stricter          |
+| Rewrite risk          | none                                                                  | 2–4 months part-time; fidelity/tests  | 3–6 months; higher              |
+| Maintenance           | one codebase                                                          | one codebase                          | one codebase                    |
+
+### Recommendation
+
+**Do not migrate now.**
+
+1. Publish the npm package. That closes #41 and is a one-day fix.
+2. Remove the native-install cliff: lazy store, `node:sqlite` fallback or a tested
+   `better-sqlite3` pin, and a real `aap doctor`.
+3. Ship a standalone binary later (Node SEA/Bun, or Go if the rewrite is justified).
+4. Revisit Go/Rust only if one of these is true:
+   - clean installs still fail at a meaningful rate after the fixes;
+   - a single binary is required by users who do not have Node;
+   - the proxy/analysis needs throughput or concurrency that Node cannot meet;
+   - a team wants to maintain a Go/Rust codebase.
+
+If a rewrite is chosen, **Go is the better fit**: HTTP proxy/CLI/ops tooling, simple
+concurrency, static binary, pure-Go SQLite, and a good MCP SDK. Rust is technically
+stronger on safety/performance but slower to build and not justified by a local
+profiler’s workload.
+
+Do not split the runtime (Go proxy + TS analysis) unless there is a hard requirement;
+two runtimes defeat the single-binary benefit.
+
+---
+
+## 9. Decision gates
+
+| Gate              | Pass condition                                                               | Action                             |
+| ----------------- | ---------------------------------------------------------------------------- | ---------------------------------- |
+| Publish           | `npx ai-agent-profiler --version` works on clean Node 26                     | close #41; watch install failures  |
+| Native cliff      | `aap doctor` works without SQLite; Node 26 install succeeds without compiler | no rewrite                         |
+| Standalone demand | users without Node / Homebrew requests                                       | Node SEA/Bun binary first          |
+| Rewrite demand    | repeated install/runtime failures or a concrete Go embedder                  | evaluate a Go rewrite with a spike |
+
+---
+
+## 10. Reply to #41 (draft)
+
+> Thanks for the report. The 404 is expected: `ai-agent-profiler` has not been
+> published to npm yet — the README was ahead of the first release.
+>
+> Until the package is published, install from source:
+>
+> ```bash
+> git clone https://github.com/rguiu/ai-agent-profiler.git
+> cd ai-agent-profiler
+> npm install
+> npm run build
+> npm link
+> aap install
+> aap --version
+> ```
+>
+> I’m tracking the publish + clean Node 26 install verification here. I’ll update this
+> issue when `npm install -g ai-agent-profiler` works.
+
+Replace “tracking here” with the publish PR/issue number when it exists.
+
+---
+
+## 11. One-page execution order
+
+1. `npm publish --access public` (after pre-flight).
+2. Verify on Linux/Node 26 and macOS; update #41.
+3. Lazy-load SQLite; make `aap doctor` explain native-module failures.
+4. Add `node:sqlite` fallback or pin/test `better-sqlite3` for Node 20–26.
+5. CI: matrix + tarball smoke + provenance publish.
+6. Add `aap demo` and the exit receipt (first-run adoption).
+7. Standalone binary/Homebrew only after npm works.
+8. Revisit Go/Rust at the decision gate; default answer remains “not yet”.
