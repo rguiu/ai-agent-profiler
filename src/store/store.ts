@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { commandBreakdown, type CommandStat } from "../analyze/index.js";
@@ -165,6 +165,8 @@ export interface SessionSummary {
   meta: Record<string, string> | null;
   title: string | null;
   summary: string | null;
+  /** Distinct route providers seen in the session (e.g. `opencode`+`ollama`). */
+  providers: string[];
 }
 
 export interface SessionRow {
@@ -461,6 +463,7 @@ export class Store {
     `);
     this.allTargetsStmt = db.prepare(`
       SELECT id, trace_file, session_id FROM requests WHERE trace_file IS NOT NULL
+      ORDER BY started_at ASC, id ASC
     `);
     this.pendingTargetsStmt = db.prepare(`
       SELECT r.id, r.trace_file, r.session_id FROM requests r
@@ -469,6 +472,7 @@ export class Store {
         AND r.trace_file IS NOT NULL
         AND r.ended_at IS NOT NULL
         AND r.parse_attempts < @maxAttempts
+      ORDER BY r.started_at ASC, r.id ASC
     `);
     this.markParseFailureStmt = db.prepare(`
       UPDATE requests SET
@@ -554,7 +558,8 @@ export class Store {
              COALESCE(SUM(m.cached_input_tokens), 0) AS cached_input_tokens,
              COALESCE(SUM(m.output_tokens), 0) AS output_tokens,
              COALESCE(SUM(m.cost), 0) AS cost,
-             COALESCE(SUM(m.tool_call_count), 0) AS tool_calls
+             COALESCE(SUM(m.tool_call_count), 0) AS tool_calls,
+             GROUP_CONCAT(DISTINCT r.provider) AS providers
       FROM sessions s
       LEFT JOIN requests r ON r.session_id = s.id
       LEFT JOIN metrics m ON m.request_id = r.id
@@ -813,9 +818,16 @@ export class Store {
 
   listSessions(): SessionSummary[] {
     const rows = this.listSessionsStmt.all() as Array<
-      Omit<SessionSummary, "meta"> & { meta: string | null }
+      Omit<SessionSummary, "meta" | "providers"> & {
+        meta: string | null;
+        providers: string | null;
+      }
     >;
-    return rows.map((row) => ({ ...row, meta: parseMeta(row.meta) }));
+    return rows.map((row) => ({
+      ...row,
+      meta: parseMeta(row.meta),
+      providers: row.providers ? row.providers.split(",") : [],
+    }));
   }
 
   getSession(id: string): SessionDetail | undefined {
@@ -1080,19 +1092,23 @@ export class Store {
   }
 
   /** Per-model cost coverage. `unpriced` counts parsed requests whose cost is
-   * still NULL, which is exactly what `aap pricing check` should explain. */
-  modelCostStatus(): ModelCostStatus[] {
+   * still NULL, which is exactly what `aap pricing check` should explain.
+   * Pass `{ since }` to restrict to requests started after an ISO timestamp. */
+  modelCostStatus(opts: { since?: string } = {}): ModelCostStatus[] {
+    const where = opts.since ? "WHERE r.started_at >= @since" : "";
     return this.db
       .prepare(
-        `SELECT COALESCE(model, '(unknown)') AS model,
+        `SELECT COALESCE(m.model, '(unknown)') AS model,
                 COUNT(*) AS requests,
-                SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced,
-                COALESCE(SUM(cost), 0) AS cost
-         FROM metrics
-         GROUP BY model
+                SUM(CASE WHEN m.cost IS NULL THEN 1 ELSE 0 END) AS unpriced,
+                COALESCE(SUM(m.cost), 0) AS cost
+         FROM metrics m
+         LEFT JOIN requests r ON r.id = m.request_id
+         ${where}
+         GROUP BY m.model
          ORDER BY requests DESC, model ASC`,
       )
-      .all() as ModelCostStatus[];
+      .all(opts.since ? { since: opts.since } : {}) as ModelCostStatus[];
   }
 
   /**
@@ -1381,6 +1397,12 @@ export class Store {
 
 export function openStore(dir: string): Store {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // mode only applies at creation; repair data dirs created by older versions.
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    // Read-only or not owned by us: keep working, doctor will report the mode.
+  }
   const db = new Database(join(dir, "aap.sqlite"));
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");

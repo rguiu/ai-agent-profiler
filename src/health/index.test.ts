@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionDetail, SessionRequest } from "../store/index.js";
-import { analyzeSessionHealth } from "./index.js";
+import { analyzeSessionHealth, healthStatus } from "./index.js";
 
 function request(overrides: Partial<SessionRequest> = {}): SessionRequest {
   return {
@@ -111,6 +111,7 @@ describe("analyzeSessionHealth", () => {
     expect(result.status).toBe("critical");
     expect(ids).toContain("request_errors");
     expect(ids).toContain("missing_model");
+    expect(ids).toContain("unpriced_requests");
     expect(ids).toContain("cache_gaps");
     expect(ids).toContain("malformed_client");
     expect(result.score).toBeLessThan(100);
@@ -126,5 +127,12 @@ describe("analyzeSessionHealth", () => {
       }),
     );
     expect(result.issues.map((i) => i.id)).toContain("tool_errors");
+  });
+
+  it("treats a low score as critical even without an error-severity issue", () => {
+    expect(healthStatus(false, true, 39)).toBe("critical");
+    expect(healthStatus(false, true, 40)).toBe("warning");
+    expect(healthStatus(false, false, 100)).toBe("healthy");
+    expect(healthStatus(true, true, 100)).toBe("critical");
   });
 });

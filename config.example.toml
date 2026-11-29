@@ -85,7 +85,8 @@ upstream = "http://127.0.0.1:11434"
 [cost]
 builtin = true
 
-# Pricing tables (never hardcoded in source). Keyed by model name; rates are
+# Pricing tables. Explicit rates override the bundled catalogue; use these to
+# price private models or replace an estimate. Keyed by model name; rates are
 # per million tokens. Used by `aap parse` to estimate cost. Check current prices.
 # cacheInputPerMTok is optional — if set, cache READS are charged at this rate
 # instead of inputPerMTok (e.g. Anthropic charges 90% less for cache reads).

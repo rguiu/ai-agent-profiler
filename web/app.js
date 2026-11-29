@@ -28,7 +28,8 @@ const numCompact = (n) => {
   if (v >= 1e3) return (v / 1e3).toFixed(0) + "K";
   return String(Math.round(v));
 };
-const cost = (c) => (c ? `$${Number(c).toFixed(4)}` : "$0");
+const cost = (c) =>
+  c === null || c === undefined ? "—" : `$${Number(c).toFixed(4)}`;
 const COST_SOURCE_LABEL = {
   provider: "provider-reported",
   config: "estimated (config)",
@@ -241,7 +242,7 @@ async function dashboard() {
     stats.requests > 0 ? Math.round(stats.input_tokens / stats.requests) : 0;
   const avgCost = stats.sessions > 0 ? stats.cost / stats.sessions : 0;
   const latP50 = latency?.byModel ? formatLatencyGlobal(latency) : null;
-  const trendHtml = trend ? cacheTrendSparkline(trend) : "";
+  const trendHtml = trend && trend.length > 0 ? cacheTrendSparkline(trend) : "";
 
   const cards = [
     ["Sessions", num(stats.sessions)],
@@ -536,37 +537,43 @@ function sessionsRows(sessions) {
   if (!sessions.length) return `<p class="empty">No sessions captured yet.</p>`;
   return sessions
     .map((s) => {
-      const title = s.title
-        ? `<a class="session-title" href="#/sessions/${encodeURIComponent(s.id)}">${esc(s.title)}</a>`
+      const recap = s.summary || s.title;
+      const title = recap
+        ? `<a class="session-title" href="#/sessions/${encodeURIComponent(s.id)}" title="${esc(s.title || recap)}">${esc(recap)}</a>`
         : `<a class="session-title mono" href="#/sessions/${encodeURIComponent(s.id)}">${shortId(s.id)}</a>`;
-      const summary = s.summary
-        ? `<div class="session-summary muted">${esc(s.summary.slice(0, 140))}${s.summary.length > 140 ? "…" : ""}</div>`
-        : "";
+      const providerBadges = (s.providers || [])
+        .map(
+          (p) =>
+            `<span class="provider-badge provider-${esc(p)}">${esc(p)}</span>`,
+        )
+        .join("");
       const meta = [
         s.client
           ? `<span class="provider-badge provider-${esc(s.client)}">${esc(s.client)}</span>`
           : "",
+        providerBadges,
         s.cwd ? `<span class="mono muted">${esc(s.cwd)}</span>` : "",
       ]
         .filter(Boolean)
-        .join(" · ");
+        .join("");
       const duration = formatDuration(s.first_seen_at, s.last_seen_at);
       const badge = cacheBadge(s);
       const when = formatSessionWhen(s.last_seen_at);
       return `<div class="session-row" onclick="location.href='#/sessions/${encodeURIComponent(s.id)}'">
         <div class="session-info">
           ${title}
-          ${summary}
-          <div class="session-meta">${meta || '<span class="muted">—</span>'}</div>
+          <div class="session-sub">
+            <span class="session-meta">${meta || '<span class="muted">—</span>'}</span>
+            <div class="session-stats">
+              <span class="session-when" title="${esc(s.last_seen_at || "")}">${esc(when)}</span>
+              <span class="stat">${num(s.request_count)} reqs</span>
+              ${badge}
+              <span class="stat num">${cost(s.cost)}</span>
+              <span class="stat muted">${duration}</span>
+              ${deleteBtn(`/sessions/${encodeURIComponent(s.id)}`, `session ${shortId(s.id)}`, true)}
+            </div>
+          </div>
         </div>
-        <div class="session-stats">
-          <span class="session-when" title="${esc(s.last_seen_at || "")}">${esc(when)}</span>
-          <span class="stat">${num(s.request_count)} reqs</span>
-          ${badge}
-          <span class="stat num">${cost(s.cost)}</span>
-          <span class="stat muted">${duration}</span>
-        </div>
-        <div class="session-delete">${deleteBtn(`/sessions/${encodeURIComponent(s.id)}`, `session ${shortId(s.id)}`, true)}</div>
       </div>`;
     })
     .join("");
@@ -1133,6 +1140,9 @@ async function sessionDetail(id) {
   const totalInput =
     analysis.context.input_tokens_total +
     analysis.context.cached_input_tokens_total;
+  const providers = [
+    ...new Set(requests.map((r) => r.provider).filter(Boolean)),
+  ];
   const cacheRate =
     totalInput > 0
       ? Math.round(
@@ -1152,6 +1162,7 @@ async function sessionDetail(id) {
       <div class="card"><div class="label">Cache</div><div class="value">${cacheRate}%</div></div>
       <div class="card"><div class="label">Duration</div><div class="value">${duration}</div></div>
       ${session.client ? `<div class="card"><div class="label">Client</div><div class="value mono">${esc(session.client)}</div></div>` : ""}
+      ${providers.length ? `<div class="card"><div class="label">Provider${providers.length > 1 ? "s" : ""}</div><div class="value mono">${esc(providers.join(" + "))}</div></div>` : ""}
     </div>
     <div class="split-layout">
       <div class="conversation-panel">
@@ -1197,7 +1208,8 @@ function healthHtml(health) {
   const issues = health.issues || [];
   const status = health.status || "healthy";
   const sevClass = { error: "high", warn: "warn", info: "info" };
-  const items = issues
+  const shown = issues.slice(0, 6);
+  const items = shown
     .map(
       (issue) => `<div class="rec rec-${sevClass[issue.severity] || "info"}">
         <span class="rec-sev">${esc(issue.severity)}</span>
@@ -1213,6 +1225,10 @@ function healthHtml(health) {
       </div>`,
     )
     .join("");
+  const more =
+    issues.length > shown.length
+      ? `<p class="muted">+${issues.length - shown.length} more issue(s) — run <code>aap health ${esc(health.sessionId)}</code> for the full list.</p>`
+      : "";
 
   return `<section class="health-panel health-${esc(status)}">
     <div class="health-head">
@@ -1221,6 +1237,7 @@ function healthHtml(health) {
       <span class="muted">${num(health.requests ?? 0)} requests · ${Math.round((health.cacheHitRate ?? 0) * 100)}% cache · ${num(health.errors ?? 0)} errors · ${num(health.unpriced ?? 0)} unpriced</span>
     </div>
     ${items || '<p class="empty">No issues detected.</p>'}
+    ${more}
   </section>`;
 }
 
@@ -1612,7 +1629,10 @@ function formatLatencyGlobal(latency) {
 }
 
 function cacheTrendSparkline(trend) {
-  if (!trend || trend.length < 2) return "—";
+  if (!trend || trend.length === 0) return "";
+  if (trend.length === 1) {
+    return `${Math.round(trend[0].cache_hit_rate * 100)}% latest`;
+  }
   const rates = trend.map((t) => t.cache_hit_rate);
   const max = Math.max(...rates, 1);
   const w = 80;

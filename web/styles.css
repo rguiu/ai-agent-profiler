@@ -1103,53 +1103,72 @@ tr.keepalive:hover td {
 }
 
 .session-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
+  padding: 10px 12px 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  margin-bottom: 8px;
+  border-radius: 10px;
+  margin-bottom: 6px;
   cursor: pointer;
   background: var(--panel);
   transition:
-    background 0.1s,
-    border-color 0.1s;
+    background 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
 }
 .session-row:hover {
   background: var(--panel-2);
   border-color: var(--accent);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 18%);
 }
 .session-info {
-  flex: 1;
   min-width: 0;
 }
 .session-title {
-  font-size: 15px;
+  display: block;
+  min-width: 0;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--text);
   text-decoration: none;
-  display: block;
-  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .session-title:hover {
   color: var(--accent);
 }
-.session-summary {
-  font-size: 13px;
-  line-height: 1.4;
-  margin-bottom: 4px;
+.session-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 3px;
 }
 .session-meta {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+}
+.session-meta .mono {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .session-stats {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  flex-shrink: 0;
-  font-size: 13px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-left: auto;
+  flex-shrink: 1;
+  font-size: 12px;
 }
 .stat {
   white-space: nowrap;
@@ -1203,20 +1222,18 @@ tr.keepalive:hover td {
   background: color-mix(in srgb, var(--good) 18%, transparent);
   color: var(--good);
 }
-.session-delete {
-  flex-shrink: 0;
-  font-size: 11px;
-}
-
 @media (max-width: 900px) {
-  .session-row {
-    flex-direction: column;
-    gap: 8px;
+  .session-sub {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .session-meta {
+    flex: 1 1 100%;
   }
   .session-stats {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 8px;
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    margin-left: 0;
   }
   .filter-bar {
     gap: 6px;
@@ -1610,8 +1627,7 @@ footer {
 /* Session list: compact timestamp and tighter stats */
 
 .session-stats {
-  min-width: 112px;
-  font-size: 12px;
+  min-width: 0;
 }
 
 .session-when {
@@ -1619,15 +1635,4 @@ footer {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.session-title {
-  line-height: 1.3;
-}
-
-.session-summary {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }

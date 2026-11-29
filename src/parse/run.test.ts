@@ -269,6 +269,69 @@ describe("runParse", () => {
     expect(row?.title).toBe("Fix the login bug in auth.py");
   });
 
+  it("sanitizes harness blocks and skips boilerplate prompts when titling", async () => {
+    const dir = tmpDir();
+    const store = openStore(dir);
+    const requestBody = Buffer.from(
+      JSON.stringify({
+        model: "deepseek-chat",
+        messages: [
+          { role: "system", content: "You are a coding agent." },
+          { role: "user", content: "hello" },
+          {
+            role: "user",
+            content:
+              "<system-reminder> You are in Plan mode. Do not edit files. </system-reminder>\n\nFix the login bug in auth.py",
+          },
+        ],
+      }),
+    ).toString("base64");
+    const responseBody = Buffer.from(
+      JSON.stringify({
+        id: "x",
+        object: "chat.completion",
+        model: "deepseek-chat",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "ok" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+      }),
+    ).toString("base64");
+    const file = join(dir, "title-sanitize.ndjson");
+    writeFileSync(
+      file,
+      [
+        { type: "request", headers: {} },
+        { type: "request_body", data: requestBody },
+        {
+          type: "response",
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+        { type: "response_body", data: responseBody },
+        { type: "end" },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n") + "\n",
+    );
+    insertRequest(store, "req-title-sanitize", file);
+    store.upsertSession({
+      id: "sess-1",
+      client: "opencode",
+      startedAt: "t0",
+    });
+
+    await runParse(store, {}, { all: false });
+    const row = store.getSessionRow("sess-1");
+    store.close();
+
+    expect(row?.title).toBe("Fix the login bug in auth.py");
+  });
+
   it("is idempotent and skips already-parsed requests", async () => {
     const dir = tmpDir();
     const store = openStore(dir);

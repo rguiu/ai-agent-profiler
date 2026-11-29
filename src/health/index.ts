@@ -51,6 +51,18 @@ function tokensPresent(r: SessionRequest): boolean {
   );
 }
 
+/** Map issue severities and the penalty score to the user-facing status.
+ * A near-zero score is critical even when no single issue is an `error`,
+ * otherwise the UI would show a yellow badge on a dying session. */
+export function healthStatus(
+  hasError: boolean,
+  hasWarn: boolean,
+  score: number,
+): SessionHealth["status"] {
+  if (hasError || score < 40) return "critical";
+  return hasWarn ? "warning" : "healthy";
+}
+
 function recSeverity(rec: Recommendation): HealthSeverity {
   // The recommendation engine uses "high" for optimisation opportunities
   // (amplification, regenerations). Those are warnings, not a broken session.
@@ -114,7 +126,11 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
   const noModel = requests.filter(
     (r) => isSuccess(r) && tokensPresent(r) && !r.model,
   );
-  const unpriced = requests.filter((r) => r.cost === null && tokensPresent(r));
+  // Known-model requests that still have no cost; model-less ones are reported
+  // separately above and cannot be fixed by a pricing entry.
+  const unpriced = requests.filter(
+    (r) => r.model && r.cost === null && tokensPresent(r),
+  );
   if (noModel.length > 0) {
     add({
       id: "missing_model",
@@ -123,7 +139,8 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
       detail: `The response used tokens but the parser could not recover a model. Often an unsupported content-encoding, an empty/aborted body, or a non-inference endpoint. Cost cannot be estimated for these.`,
       requestIds: sampleIds(noModel),
     });
-  } else if (unpriced.length > 0) {
+  }
+  if (unpriced.length > 0) {
     add({
       id: "unpriced_requests",
       severity: "warn",
@@ -214,15 +231,21 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
       outputTokens: r.output_tokens,
     })),
   );
-  for (const [id, regen] of regens) {
+  const regenEntries = [...regens.entries()];
+  if (regenEntries.length > 0) {
+    const totalExcess = regenEntries.reduce(
+      (a, [, regen]) => a + regen.excessTokens,
+      0,
+    );
+    const worst = regenEntries.reduce((a, b) =>
+      b[1].excessTokens > a[1].excessTokens ? b : a,
+    );
     add({
       id: "cache_regeneration",
       severity: "warn",
-      title: `Cache regenerated (~${regen.excessTokens.toLocaleString()} excess tokens)`,
-      detail:
-        regen.reason ??
-        "The provider recomputed a prefix it should have served from cache.",
-      requestIds: [id],
+      title: `${regenEntries.length} cache regeneration(s) (~${totalExcess.toLocaleString()} excess tokens)`,
+      detail: `Worst: ${worst[1].reason ?? "the provider recomputed a prefix it should have served from cache"}. Grouped here so one bad prefix does not flood the issue list.`,
+      requestIds: regenEntries.slice(0, 3).map(([id]) => id),
     });
   }
 
@@ -244,22 +267,22 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
   // ── Status / score ──────────────────────────────────────────────────────
   const hasError = issues.some((i) => i.severity === "error");
   const hasWarn = issues.some((i) => i.severity === "warn");
-  const status: SessionHealth["status"] = hasError
-    ? "critical"
-    : hasWarn
-      ? "warning"
-      : "healthy";
-  const penalty = issues.reduce((a, issue) => {
-    if (issue.severity === "error") return a + 20;
-    if (issue.severity === "warn") return a + 5;
-    if (issue.severity === "info") return a + 1;
-    return a;
-  }, 0);
+  const penalty = [...new Set(issues.map((issue) => issue.id))].reduce(
+    (a, id) => {
+      const issue = issues.find((i) => i.id === id)!;
+      if (issue.severity === "error") return a + 20;
+      if (issue.severity === "warn") return a + 4;
+      if (issue.severity === "info") return a + 1;
+      return a;
+    },
+    0,
+  );
+  const score = Math.max(0, 100 - penalty);
 
   return {
     sessionId: detail.session.id,
-    status,
-    score: Math.max(0, 100 - penalty),
+    status: healthStatus(hasError, hasWarn, score),
+    score,
     requests: requests.length,
     cacheHitRate,
     unpriced: unpriced.length,
