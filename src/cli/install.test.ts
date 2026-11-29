@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,6 +85,29 @@ describe("install", () => {
     expect(config).toContain("api.anthropic.com");
     // Storage dir should point to ~/.aap/data, not "data"
     expect(config).toContain(aapHome);
+  });
+
+  it("repairs 0700/0600 permissions on existing installs", () => {
+    const home = tmpDir();
+    const examples = tmpDir();
+    const examplePath = writeExample(examples, EXAMPLE_MINIMAL);
+    const aapHome = join(home, ".aap");
+    const dataDir = join(aapHome, "data");
+    const configPath = join(aapHome, "config.toml");
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(
+      configPath,
+      EXAMPLE_MINIMAL.replace('dir = "data"', `dir = "${dataDir}"`),
+    );
+    chmodSync(aapHome, 0o755);
+    chmodSync(dataDir, 0o755);
+    chmodSync(configPath, 0o644);
+
+    install({ home, examplePath });
+
+    expect(statSync(aapHome).mode & 0o777).toBe(0o700);
+    expect(statSync(dataDir).mode & 0o777).toBe(0o700);
+    expect(statSync(configPath).mode & 0o777).toBe(0o600);
   });
 
   it("does not overwrite existing config", () => {

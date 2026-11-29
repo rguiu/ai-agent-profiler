@@ -61,12 +61,21 @@ export async function doctor(args: string[]): Promise<void> {
   const json = args.includes("--json");
   const checks: Check[] = [];
 
-  const nodeMajor = Number(process.versions.node.split(".")[0]);
+  const [nodeMajor = 0, nodeMinor = 0] = process.versions.node
+    .split(".")
+    .map(Number);
+  const zstdCapable = nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 15);
+  const nodeLevel = nodeMajor < 20 ? "fail" : zstdCapable ? "ok" : "warn";
   checks.push({
     name: "node",
-    level: nodeMajor >= 20 ? "ok" : "fail",
+    level: nodeLevel,
     detail: `v${process.versions.node}`,
-    fix: nodeMajor >= 20 ? undefined : "install Node 20 or newer",
+    fix:
+      nodeLevel === "fail"
+        ? "install Node 20 or newer (Node 22.15+ for zstd capture parsing)"
+        : nodeLevel === "warn"
+          ? "upgrade to Node 22.15+ for zstd response-body parsing; older Node falls back to gzip/br/deflate only"
+          : undefined,
   });
 
   let config;

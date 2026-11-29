@@ -54,7 +54,7 @@ API / UI / MCP (read-only, off-hot)
 - **Provider-agnostic:** Adding a provider is config-only (TOML `[providers.*]` + `[pricing.*]`).
 - **Secrets:** `authorization` and `x-api-key` headers are redacted before any persistence.
 - **Localhost only.** No telemetry, no cloud dependency.
-- **Pricing never hardcoded:** Always read from config.
+- **Pricing config-first:** Read explicit `[pricing.*]` from config; the bundled catalogue is only a fallback and never overrides it.
 - **Raw traces are authoritative:** SQLite index can always be rebuilt via `aap parse`.
 - **Git dependencies:** The `rg` (ripgrep) command is intercepted by shell hooks. Use the tool-native `Grep`/`Glob` tools instead of raw `rg`/`grep`/`find` for file operations.
 - **Test files:** `src/**/*.test.ts`, Vitest. Tests are unit-level; SQLite tests use in-memory DB.

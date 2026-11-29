@@ -244,11 +244,26 @@ describe("Store", () => {
     store.upsertSession({ id: "s1", startedAt: "t" });
     store.updateSessionTitle("s1", "Debug auth issue");
     store.updateSessionSummary("s1", "Fixed OAuth token refresh.");
+    for (const [id, provider] of [
+      ["r1", "deepseek"],
+      ["r2", "ollama"],
+    ] as const) {
+      store.insertRequest({
+        id,
+        sessionId: "s1",
+        provider,
+        method: "POST",
+        path: "/x",
+        traceFile: "/t.ndjson",
+        startedAt: "t",
+      });
+    }
     const sessions = store.listSessions();
     store.close();
     expect(sessions).toHaveLength(1);
     expect(sessions[0]?.title).toBe("Debug auth issue");
     expect(sessions[0]?.summary).toBe("Fixed OAuth token refresh.");
+    expect(sessions[0]?.providers.sort()).toEqual(["deepseek", "ollama"]);
   });
 
   it("stores and reads back session metadata", () => {
@@ -401,5 +416,38 @@ describe("Store", () => {
     expect(global).toEqual([
       { name: "read", count: 2, result_tokens: 0, error_count: 0 },
     ]);
+  });
+
+  it("returns parse targets oldest first so first-prompt titles are correct", () => {
+    const dir = tmpDir();
+    const store = openStore(dir);
+    for (const [id, started] of [
+      ["newer", "2026-01-02T00:00:00Z"],
+      ["older", "2026-01-01T00:00:00Z"],
+    ] as const) {
+      store.insertRequest({
+        id,
+        sessionId: "s1",
+        provider: "deepseek",
+        method: "POST",
+        path: "/x",
+        traceFile: `/t-${id}`,
+        startedAt: started,
+      });
+      store.finishRequest(id, {
+        status: 200,
+        latencyMs: 1,
+        requestBytes: 1,
+        responseBytes: 1,
+        endedAt: started,
+        error: null,
+      });
+    }
+    const all = store.requestsToParse(true).map((t) => t.id);
+    const pending = store.requestsToParse(false).map((t) => t.id);
+    store.close();
+
+    expect(all).toEqual(["older", "newer"]);
+    expect(pending).toEqual(["older", "newer"]);
   });
 });
