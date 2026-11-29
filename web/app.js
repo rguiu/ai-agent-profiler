@@ -241,7 +241,7 @@ async function dashboard() {
     stats.requests > 0 ? Math.round(stats.input_tokens / stats.requests) : 0;
   const avgCost = stats.sessions > 0 ? stats.cost / stats.sessions : 0;
   const latP50 = latency?.byModel ? formatLatencyGlobal(latency) : null;
-  const trendHtml = trend ? cacheTrendSparkline(trend) : "";
+  const trendHtml = trend && trend.length > 0 ? cacheTrendSparkline(trend) : "";
 
   const cards = [
     ["Sessions", num(stats.sessions)],
@@ -1197,7 +1197,8 @@ function healthHtml(health) {
   const issues = health.issues || [];
   const status = health.status || "healthy";
   const sevClass = { error: "high", warn: "warn", info: "info" };
-  const items = issues
+  const shown = issues.slice(0, 6);
+  const items = shown
     .map(
       (issue) => `<div class="rec rec-${sevClass[issue.severity] || "info"}">
         <span class="rec-sev">${esc(issue.severity)}</span>
@@ -1213,6 +1214,10 @@ function healthHtml(health) {
       </div>`,
     )
     .join("");
+  const more =
+    issues.length > shown.length
+      ? `<p class="muted">+${issues.length - shown.length} more issue(s) — run <code>aap health ${shortId(health.sessionId)}</code> for the full list.</p>`
+      : "";
 
   return `<section class="health-panel health-${esc(status)}">
     <div class="health-head">
@@ -1221,6 +1226,7 @@ function healthHtml(health) {
       <span class="muted">${num(health.requests ?? 0)} requests · ${Math.round((health.cacheHitRate ?? 0) * 100)}% cache · ${num(health.errors ?? 0)} errors · ${num(health.unpriced ?? 0)} unpriced</span>
     </div>
     ${items || '<p class="empty">No issues detected.</p>'}
+    ${more}
   </section>`;
 }
 
@@ -1612,7 +1618,10 @@ function formatLatencyGlobal(latency) {
 }
 
 function cacheTrendSparkline(trend) {
-  if (!trend || trend.length < 2) return "—";
+  if (!trend || trend.length === 0) return "";
+  if (trend.length === 1) {
+    return `${Math.round(trend[0].cache_hit_rate * 100)}% latest`;
+  }
   const rates = trend.map((t) => t.cache_hit_rate);
   const max = Math.max(...rates, 1);
   const w = 80;
