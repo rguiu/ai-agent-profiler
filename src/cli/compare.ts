@@ -1,81 +1,23 @@
 import { loadConfig } from "../config/index.js";
-import { recommend } from "../recommend/index.js";
-import { openStore, type SessionDetail, type Store } from "../store/index.js";
+import { parseComparisonDimension } from "../compare/dimensions.js";
+import {
+  collectSummaries,
+  summarize,
+  type SessionSummary,
+} from "../compare/sessions.js";
+import {
+  openStore,
+  type ComparisonDimension,
+  type ComparisonGroup,
+} from "../store/index.js";
 
-export interface SessionSummary {
-  id: string;
-  client: string | null;
-  meta: Record<string, string> | null;
-  requests: number;
-  inputTokens: number;
-  totalInputTokens: number;
-  cachedInputTokens: number;
-  outputTokens: number;
-  cost: number;
-  toolCalls: number;
-  distinctTools: number;
-  resultTokens: number;
-  toolsTokens: number;
-  wallMs: number;
-  recommendations: number;
-}
+export { collectSummaries, summarize };
+export type { SessionSummary };
 
 function num(value: number): string {
   return Math.round(value)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-function wallMs(detail: SessionDetail): number {
-  const starts = detail.requests
-    .map((r) => (r.started_at ? Date.parse(r.started_at) : NaN))
-    .filter((t) => !Number.isNaN(t));
-  const ends = detail.requests
-    .map((r) => (r.ended_at ? Date.parse(r.ended_at) : NaN))
-    .filter((t) => !Number.isNaN(t));
-  if (starts.length === 0 || ends.length === 0) return 0;
-  return Math.max(...ends) - Math.min(...starts);
-}
-
-// OpenAI-compatible providers (incl. DeepSeek) report prompt_tokens as the FULL
-// input, cached tokens included. Anthropic/Bedrock report input_tokens as the
-// uncached remainder, with cache reads counted separately. Normalise both to a
-// single convention: inputTokens = true uncached, totalInputTokens = uncached +
-// cached — so the comparison table never double-counts the cached portion.
-function cachedIsInInput(format: string | null): boolean {
-  return format === "openai";
-}
-
-export function summarize(detail: SessionDetail): SessionSummary {
-  const requests = detail.requests;
-  let uncached = 0;
-  let cached = 0;
-  for (const r of requests) {
-    const raw = r.input_tokens ?? 0;
-    const cachedTok = r.cached_input_tokens ?? 0;
-    cached += cachedTok;
-    uncached += cachedIsInInput(r.format) ? Math.max(0, raw - cachedTok) : raw;
-  }
-  return {
-    id: detail.session.id,
-    client: detail.session.client,
-    meta: detail.session.meta ?? null,
-    requests: requests.length,
-    inputTokens: uncached,
-    totalInputTokens: uncached + cached,
-    cachedInputTokens: cached,
-    outputTokens: requests.reduce((a, r) => a + (r.output_tokens ?? 0), 0),
-    cost: requests.reduce((a, r) => a + (r.cost ?? 0), 0),
-    toolCalls: requests.reduce((a, r) => a + (r.tool_call_count ?? 0), 0),
-    distinctTools: detail.analysis.toolUsage.length,
-    resultTokens: detail.analysis.toolUsage.reduce(
-      (a, t) => a + t.result_tokens,
-      0,
-    ),
-    toolsTokens: detail.analysis.context.tools_tokens_total,
-    wallMs: wallMs(detail),
-    recommendations: recommend(detail).length,
-  };
 }
 
 function columnLabel(s: SessionSummary): string {
@@ -331,24 +273,112 @@ function renderGroupedComparison(
   return sections.join("\n");
 }
 
-export function collectSummaries(
-  store: Store,
-  ids: string[],
-): { summaries: SessionSummary[]; missing: string[] } {
-  const summaries: SessionSummary[] = [];
-  const missing: string[] = [];
-  for (const id of ids) {
-    const detail = store.getSession(id);
-    if (!detail) missing.push(id);
-    else summaries.push(summarize(detail));
+function pct(part: number, total: number): string {
+  return total > 0 ? `${((part / total) * 100).toFixed(0)}%` : "—";
+}
+
+function money(value: number): string {
+  return `$${value.toFixed(4)}`;
+}
+
+/** Side-by-side aggregate table for `aap compare --by <dimension>`. */
+export function renderGroupedBy(
+  groups: ComparisonGroup[],
+  dimension: ComparisonDimension,
+): string {
+  if (groups.length === 0) {
+    return "\n  No requests matched. Run `aap serve` or widen the filters.\n";
   }
-  return { summaries, missing };
+  const shown = groups.slice(0, 20);
+  const headers = [
+    "Group",
+    "Sessions",
+    "Reqs",
+    "Cost",
+    "$/req",
+    "Tok/req",
+    "Cache",
+    "Tools",
+    "Result tok",
+    "Errors",
+    "Latency",
+  ];
+
+  const rows = shown.map((g) => {
+    const totalIn = g.inputTokens + g.cachedInputTokens;
+    return [
+      g.label,
+      num(g.sessions),
+      num(g.requests),
+      money(g.cost),
+      g.requests > 0 ? money(g.cost / g.requests) : "—",
+      g.requests > 0
+        ? num(Math.round((totalIn + g.outputTokens) / g.requests))
+        : "—",
+      pct(g.cachedInputTokens, totalIn),
+      num(g.toolCalls),
+      `~${num(g.resultTokens)}`,
+      g.requests > 0 ? `${g.errors} (${pct(g.errors, g.requests)})` : "—",
+      g.avgLatencyMs === null ? "—" : `${(g.avgLatencyMs / 1000).toFixed(2)}s`,
+    ];
+  });
+
+  const widths = headers.map((header, i) =>
+    Math.max(header.length, ...rows.map((row) => (row[i] ?? "").length)),
+  );
+  const lines: string[] = [];
+  lines.push(`  Comparison by ${dimension}`);
+  lines.push(
+    "  " +
+      headers
+        .map((header, i) =>
+          i === 0
+            ? pad(header, widths[i] ?? header.length)
+            : pad(header, widths[i] ?? header.length, true),
+        )
+        .join("  "),
+  );
+  lines.push("  " + "─".repeat(widths.reduce((a, w) => a + w + 2, -2)));
+  for (const row of rows) {
+    lines.push(
+      "  " +
+        row
+          .map((cell, i) =>
+            i === 0
+              ? pad(cell, widths[i] ?? cell.length)
+              : pad(cell, widths[i] ?? cell.length, true),
+          )
+          .join("  "),
+    );
+  }
+  lines.push("");
+
+  if (groups.length > shown.length) {
+    lines.push(
+      `  … ${groups.length - shown.length} more group(s) omitted; use --json for all.`,
+      "",
+    );
+  }
+  const modelLines = shown
+    .filter((g) => g.models.length > 0 && g.models.join(",") !== g.label)
+    .map((g) => `    ${g.label}: ${g.models.join(", ")}`);
+  if (modelLines.length > 0) {
+    lines.push("  Models per group:", ...modelLines, "");
+  }
+  lines.push(
+    "  Tip: cost/req and tok/req are the fair comparisons when session lengths differ.",
+  );
+  lines.push("");
+  return "\n" + lines.join("\n");
 }
 
 export function compareSessions(args: string[]): void {
   const json = args.includes("--json");
   const ids: string[] = [];
   let task: string | undefined;
+  let by: ComparisonDimension | undefined;
+  let sinceDays: number | undefined;
+  let project: string | undefined;
   const runs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -364,12 +394,55 @@ export function compareSessions(args: string[]): void {
       i++;
       continue;
     }
+    if (arg === "--by") {
+      const v = args[i + 1];
+      if (v) {
+        try {
+          by = parseComparisonDimension(v);
+        } catch (err) {
+          console.error((err as Error).message);
+          process.exitCode = 1;
+          return;
+        }
+      }
+      i++;
+      continue;
+    }
+    if (arg === "--since") {
+      const v = Number(args[i + 1]);
+      if (Number.isFinite(v) && v > 0) sinceDays = v;
+      i++;
+      continue;
+    }
+    if (arg === "--project") {
+      project = args[i + 1];
+      i++;
+      continue;
+    }
     if (!arg.startsWith("--")) ids.push(arg);
   }
 
   const config = loadConfig();
   const store = openStore(config.storage.dir);
   try {
+    if (by) {
+      const since = sinceDays
+        ? new Date(Date.now() - sinceDays * 86_400_000).toISOString()
+        : undefined;
+      const groups = store.groupedComparison(by, { since, project });
+      if (json) {
+        console.log(
+          JSON.stringify(
+            { by, since: since ?? null, project: project ?? null, groups },
+            null,
+            2,
+          ),
+        );
+      } else {
+        console.log(renderGroupedBy(groups, by));
+      }
+      return;
+    }
     if (task) ids.push(...store.sessionIdsByMeta("task", task));
     if (runs.length > 0) {
       const runIds = new Set(
@@ -383,7 +456,8 @@ export function compareSessions(args: string[]): void {
     }
     if (ids.length === 0) {
       console.error(
-        "Usage: aap compare <session-id> [...] | --task <name> [--run <tag> ...] [--json]",
+        "Usage: aap compare <session-id> [...] | --task <name> [--run <tag> ...]\n" +
+          "       aap compare --by model|client|provider|project|harness|kind|meta.<tag> [--since <days>] [--project <substr>] [--json]",
       );
       process.exitCode = 1;
       return;

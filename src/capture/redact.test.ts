@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REDACTED, redactHeaders, redactUrl } from "./redact.js";
+import { REDACTED, redactHeaders, redactSecrets, redactUrl } from "./redact.js";
 
 describe("redactHeaders", () => {
   it("redacts sensitive headers, preserves the rest", () => {
@@ -56,5 +56,35 @@ describe("redactUrl", () => {
   it("preserves non-sensitive params", () => {
     const url = "/v1/models?model=gpt-4&stream=true";
     expect(redactUrl(url)).toBe(url);
+  });
+});
+
+describe("redactSecrets", () => {
+  it("redacts known key assignments regardless of case or separators", () => {
+    for (const key of [
+      "OPENAI_API_KEY",
+      "openai_api_key",
+      "OpenAI-Api-Key",
+      "ANTHROPIC_API_KEY",
+      "GITHUB_TOKEN",
+      "password",
+    ]) {
+      const result = redactSecrets(`${key}=supersecretvalue`);
+      expect(result).toBe(`${key}=${REDACTED}`);
+    }
+  });
+
+  it("redacts export-prefixed assignments", () => {
+    expect(redactSecrets("export OPENAI_API_KEY=supersecretvalue")).toBe(
+      `export OPENAI_API_KEY=${REDACTED}`,
+    );
+  });
+
+  it("leaves unrelated assignments alone", () => {
+    expect(redactSecrets("MY_KEY=somevalue")).toBe("MY_KEY=somevalue");
+  });
+
+  it("redacts well-known token shapes anywhere in the text", () => {
+    expect(redactSecrets("token sk-abcdefghijklmnop")).toContain(REDACTED);
   });
 });

@@ -202,9 +202,9 @@ export class FileCapture implements Capture {
     // Idempotent and cheap, so it runs on every request: a session (or its
     // trace dir) can be deleted while the proxy is still serving it, and a
     // cached "already created" flag made every later request traceless.
-    mkdirSync(sessionDir, { recursive: true });
+    mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
     const traceFile = join(sessionDir, `${ctx.requestId}.ndjson`);
-    const stream = createWriteStream(traceFile, { flags: "a" });
+    const stream = createWriteStream(traceFile, { flags: "a", mode: 0o600 });
 
     this.store.insertRequest({
       id: ctx.requestId,

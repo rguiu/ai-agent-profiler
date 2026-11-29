@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gzipSync } from "node:zlib";
+import * as zlib from "node:zlib";
 import {
   classifyRequestKind,
   computeCost,
@@ -7,6 +7,11 @@ import {
   summarizeMessages,
   type TraceEvent,
 } from "./parse.js";
+
+const zstdCompress = (
+  zlib as typeof zlib & { zstdCompressSync?: (buffer: Buffer) => Buffer }
+).zstdCompressSync;
+const hasZstd = typeof zstdCompress === "function";
 
 function traceFor(
   contentType: string,
@@ -168,8 +173,20 @@ describe("parseTrace", () => {
     const result = parseTrace(
       traceFor(
         "application/json",
-        gzipSync(Buffer.from(ANTHROPIC_JSON)),
+        zlib.gzipSync(Buffer.from(ANTHROPIC_JSON)),
         "gzip",
+      ),
+    );
+    expect(result.model).toBe("claude-3-haiku");
+    expect(result.inputTokens).toBe(5);
+  });
+
+  it.skipIf(!hasZstd)("decompresses a zstd-encoded response", () => {
+    const result = parseTrace(
+      traceFor(
+        "application/json",
+        zstdCompress!(Buffer.from(ANTHROPIC_JSON)),
+        "zstd",
       ),
     );
     expect(result.model).toBe("claude-3-haiku");
@@ -741,6 +758,94 @@ describe("Ollama format", () => {
     expect(result.format).toBe("ollama");
     expect(result.inputTokens).toBe(8);
     expect(result.outputTokens).toBe(12);
+  });
+});
+
+describe("provider-reported cost", () => {
+  it("reads usage.cost from an OpenAI-compatible response", () => {
+    const body = Buffer.from(
+      sse([
+        {
+          object: "chat.completion.chunk",
+          model: "openrouter/auto",
+          choices: [{ index: 0, delta: { content: "ok" } }],
+        },
+        {
+          object: "chat.completion.chunk",
+          model: "openrouter/auto",
+          choices: [],
+          usage: {
+            prompt_tokens: 1000,
+            completion_tokens: 500,
+            cost: 0.0123,
+          },
+        },
+      ]) + "data: [DONE]\n\n",
+    );
+    const result = parseTrace(traceFor("text/event-stream", body));
+    expect(result.providerCost).toBeCloseTo(0.0123);
+  });
+
+  it("reads a top-level string cost and cached tokens from Ollama", () => {
+    const body = Buffer.from(
+      JSON.stringify({
+        model: "deepseek-v4.1-flash",
+        done: true,
+        done_reason: "stop",
+        message: { role: "assistant", content: "ok" },
+        prompt_eval_count: 1000,
+        prompt_eval_cached_count: 800,
+        eval_count: 20,
+        cost: "0.0042",
+      }),
+    );
+    const result = parseTrace(traceFor("application/json", body));
+    expect(result.format).toBe("ollama");
+    expect(result.providerCost).toBeCloseTo(0.0042);
+    expect(result.inputTokens).toBe(200);
+    expect(result.cachedInputTokens).toBe(800);
+  });
+
+  it("reads cost from an Anthropic-compatible final usage block", () => {
+    const body = Buffer.from(
+      sse([
+        {
+          type: "message_start",
+          message: {
+            model: "deepseek-v4.1-flash",
+            usage: { input_tokens: 10, output_tokens: 1 },
+          },
+        },
+        {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn" },
+          usage: { output_tokens: 25, cost: 0.0009 },
+        },
+      ]),
+    );
+    const result = parseTrace(traceFor("text/event-stream", body));
+    expect(result.providerCost).toBeCloseTo(0.0009);
+  });
+
+  it("is null when the provider reports no cost", () => {
+    const body = Buffer.from(
+      sse([
+        {
+          object: "chat.completion.chunk",
+          model: "deepseek-chat",
+          choices: [{ index: 0, delta: { content: "ok" } }],
+        },
+        {
+          object: "chat.completion.chunk",
+          model: "deepseek-chat",
+          choices: [],
+          usage: { prompt_tokens: 10, completion_tokens: 2 },
+        },
+      ]) + "data: [DONE]\n\n",
+    );
+    expect(
+      parseTrace(traceFor("text/event-stream", body)).providerCost,
+    ).toBeNull();
   });
 });
 

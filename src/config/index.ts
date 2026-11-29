@@ -14,6 +14,7 @@ export {
   sessionsSchema,
   storageSchema,
   searchSchema,
+  costSchema,
   modelPricingSchema,
   type Config,
   type ProviderConfig,

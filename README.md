@@ -78,6 +78,9 @@ in `src/routing/claude-env.ts`.
 - Transparent, byte-faithful HTTP(S) proxy — never modifies requests.
 - Per-session raw trace capture (requests, responses, streaming, timing) with secret redaction.
 - Token, latency, cost, and tool metrics derived from raw traces (`aap parse`).
+- **Cost resolution** — uses a dollar cost returned by the provider when available,
+  then explicit `[pricing]` rates, then a bundled catalogue (Claude, DeepSeek,
+  common OpenAI models); `aap pricing check` finds unpriced models.
 - Read API + a dark-mode web dashboard at `/ui`.
 - Insights: tool usage, repeated tool calls, context growth, tool-result **token
   amplification**, and **context composition** (system-prompt size, tool-definition
@@ -88,7 +91,10 @@ in `src/routing/claude-env.ts`.
 - **Command-usage analysis** — which shell programs run through `bash`, how often, by category.
 - **Recommendations** — actionable findings per session (repeated reads, redundant calls,
   high amplification, context duplication, inefficient search→read).
-- **Export & compare** — session reports as Markdown/JSON; sessions side by side.
+- **Session health** — deterministic issue detection per session: cache regenerations and cold prefixes, low cache hit, request/transport errors, unpriced or model-less requests, unknown formats, missing usage, tool error loops, context growth and repeated reads. Available in `aap health`, the session page, `GET /sessions/:id/health`, and MCP `session_health`.
+- **Advice** — cross-session priorities (`aap advise`, `GET /advice`, MCP `get_advice`) rank the same issues by severity and prevalence, so the answer to “what should I fix first?” is evidence-backed.
+- **Export & compare** — session reports as Markdown/JSON; aggregate comparison by `model`, `client`/`harness`, `provider`, `project`, request `kind`, or any `meta.<tag>` (`aap compare --by …`, `GET /compare`, MCP `compare_groups`).
+- **Resilient capture** — gzip/br/deflate/zstd response bodies, streamed or buffered.
 - **Persistent engineering memory** — a local full-text index (SQLite FTS5) over every
   prompt, response, tool call, file edit, shell command, and error the proxy has seen.
   Search it from the dashboard (`/ui` → Search), the CLI (`aap search`), REST
@@ -156,6 +162,11 @@ aap route --write     # point claude/opencode/pi configs and ollama's launcher a
                       #   then just run: claude / opencode / ollama launch opencode
 aap route --undo      # restore the backed-up originals
 aap parse [--all]    # derive token/cost/tool metrics from captured traces
+aap pricing          # inspect the cost model (list | check | suggest)
+aap usage [--days N] # daily/model spend summary
+aap health [id]      # session health and issue detection (cache, errors, harness)
+aap advise           # cross-session priorities (what to fix first)
+aap doctor           # check config, storage, port, agents and parse health
 aap index [--all]    # build the full-text search index from captured traces
 aap import           # import agent-native transcripts (Claude Code, opencode) into search
 aap search <query>   # search past prompts/responses/tools/errors (--errors, --file, --kind)
@@ -163,7 +174,7 @@ aap sessions         # list captured sessions (aap sessions rm <id> to delete)
 aap commands         # break shell commands down by token cost
 aap tag <id> k=v     # tag a session with metadata (e.g. verify=pass)
 aap export <id>      # export a session report (Markdown; add --json for JSON)
-aap compare <ids>    # compare sessions side by side (add --json for JSON)
+aap compare <ids>    # compare sessions, or --by model|client|harness|kind|project|meta.task
 aap check --baseline <tag> --current <tag>  # check regression thresholds (exit 0/1)
 aap hook install     # install shell hooks for tool output filtering
 aap mcp              # start an MCP server (stdio) for agent self-introspection
@@ -177,6 +188,7 @@ GET /ui                        # web dashboard (also at /)
 GET /stats                     # totals: sessions, requests, tokens, cost
 GET /sessions                  # sessions with rolled-up metrics
 GET /sessions/:id              # session detail with its requests + analysis
+GET /sessions/:id/health        # deterministic health/issues for one session
 GET /requests/:id?events=1     # request detail + raw trace events
 GET /requests/:id/messages     # per-message context breakdown (roles, sizes)
 GET /tools                     # global tool-usage totals
@@ -191,18 +203,28 @@ Open **`http://localhost:8080/ui`** for the dashboard.
 
 ### opencode + DeepSeek
 
-DeepSeek is OpenAI-compatible. Add it — plus a pricing table so cost can be
-computed — to your `aap` config:
+DeepSeek is OpenAI-compatible. Add it to your `aap` config:
 
 ```toml
 [providers.deepseek]
 upstream = "https://api.deepseek.com"
+```
 
-# Per-million-token rates (check current prices). Cost is null without this.
+Cost works out of the box: if the provider returns a dollar cost on the response
+(some OpenAI-compatible gateways, e.g. OpenRouter, do), that value is used.
+Otherwise the profiler computes an estimate from an explicit `[pricing."<model>"]`
+entry, or falls back to a bundled catalogue (Claude, DeepSeek, common OpenAI
+models). Add an entry to override the estimate or price a private model:
+
+```toml
 [pricing."deepseek-chat"]
 inputPerMTok = 0.435
 outputPerMTok = 0.87
 ```
+
+Run `aap pricing list` to see the bundled rates, and `aap pricing check` to find
+models with unpriced requests. Set `[cost] builtin = false` (or
+`AAP_COST_BUILTIN=0`) to disable the fallback.
 
 Then route opencode's config once and launch it normally:
 
@@ -235,8 +257,10 @@ and therefore cost — unrecoverable. The proxy automatically injects
 providers (`openai`, `deepseek`), so usage is always recorded on **every** request.
 Pricing lookup is tolerant of a `provider/` prefix and
 case, so a reported model like `deepseek/deepseek-chat` still resolves to the
-`deepseek-chat` table above. If usage is genuinely absent, tokens and cost stay `null`
-(never faked as `$0`) so a broken capture is visible.
+`deepseek-chat` table above. Cost precedence is: **provider-reported cost** (if
+the response carries `usage.cost` / `total_cost`), then an explicit `[pricing]`
+entry, then the bundled catalogue. If usage is genuinely absent, tokens and cost
+stay `null` (never faked as `$0`) so a broken capture is visible.
 
 ### Ollama (local proxy)
 
@@ -472,7 +496,7 @@ Add agents to `benchmarks/agents.toml` — no code changes needed:
 [my-agent]
 binary = "my-agent"
 invoke = "-p --auto"
-env = { API_KEY = "sk-..." }
+env = { API_KEY = "<your-api-key>" }
 ```
 
 See [`benchmarks/README.md`](benchmarks/README.md) and

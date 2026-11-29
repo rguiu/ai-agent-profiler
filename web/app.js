@@ -29,10 +29,26 @@ const numCompact = (n) => {
   return String(Math.round(v));
 };
 const cost = (c) => (c ? `$${Number(c).toFixed(4)}` : "$0");
+const COST_SOURCE_LABEL = {
+  provider: "provider-reported",
+  config: "estimated (config)",
+  builtin: "estimated (bundled)",
+};
+const costWithSource = (c, source) => {
+  const label = COST_SOURCE_LABEL[source];
+  return label ? `${cost(c)} <span class="muted">${label}</span>` : cost(c);
+};
 const shortId = (id) => {
   if (!id) return "—";
   const s = String(id);
   return esc(s.length <= 16 ? s : `${s.slice(0, 8)}…${s.slice(-6)}`);
+};
+const formatSessionWhen = (iso) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const pad2 = (n) => String(n).padStart(2, "0");
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
 const shortPath = (p, maxLen = 50) => {
   const full = String(p ?? "");
@@ -201,6 +217,8 @@ async function dashboard() {
     latency,
     trend,
     projects,
+    health,
+    advice,
   ] = await Promise.all([
     api("/stats"),
     api("/sessions"),
@@ -211,6 +229,8 @@ async function dashboard() {
     api("/stats/latency").catch(() => null),
     api("/stats/trend?days=7").catch(() => null),
     api("/projects").catch(() => null),
+    api("/health/sessions?limit=6").catch(() => null),
+    api("/advice?limit=3").catch(() => null),
   ]);
   const cacheRate =
     stats.input_tokens > 0
@@ -264,6 +284,17 @@ async function dashboard() {
 
   const toolMax = Math.max(...tools.map((t) => t.count), 1);
 
+  const healthCards = (Array.isArray(health) ? health : [])
+    .map((h) => {
+      const s = sessions.find((row) => row.id === h.sessionId);
+      return `<a class="top-session-card" href="#/sessions/${encodeURIComponent(h.sessionId)}">
+        <div class="top-session-label"><span class="health-badge health-${esc(h.status)}">${esc(h.status)}</span> ${h.score}/100</div>
+        <div class="top-session-title">${esc(s?.title || shortId(h.sessionId))}</div>
+        <div class="top-session-detail muted">${h.issues.length} issue(s) · ${Math.round(h.cacheHitRate * 100)}% cache · ${num(h.requests)} reqs</div>
+      </a>`;
+    })
+    .join("");
+
   const providerCosts = new Map();
   for (const s of sessions) {
     const p = s.client || "unknown";
@@ -282,6 +313,7 @@ async function dashboard() {
         )
         .join("")}
     </div>
+    ${advice ? `<h2>Top fixes</h2>${adviceHtml(advice)}` : ""}
     <div class="dashboard-grid">
       <div>
         <h2>Top sessions</h2>
@@ -304,6 +336,11 @@ async function dashboard() {
               : "",
           )}
         </div>
+        ${
+          healthCards
+            ? `<h2>Session health</h2><div class="top-sessions">${healthCards}</div>`
+            : ""
+        }
         <h2>Cache idle gaps</h2>
         ${idleGapsHtml(idleGaps)}
         ${coldRefreshTokens > 0 ? `<p class="muted">~${numCompact(coldRefreshTokens)} tokens written from cold refreshes after gaps &gt;5 min. Reducing gaps (${idleGaps?.globalBuckets?.find((b) => b.bucket === "5m-1h")?.percent || 0}% in 5m-1h + ${idleGaps?.globalBuckets?.find((b) => b.bucket === ">1h")?.percent || 0}% &gt;1h) would lower this.</p>` : ""}
@@ -510,14 +547,12 @@ function sessionsRows(sessions) {
           ? `<span class="provider-badge provider-${esc(s.client)}">${esc(s.client)}</span>`
           : "",
         s.cwd ? `<span class="mono muted">${esc(s.cwd)}</span>` : "",
-        s.last_seen_at
-          ? `<span class="muted">${esc(s.last_seen_at.replace("T", " ").slice(0, 16))}</span>`
-          : "",
       ]
         .filter(Boolean)
         .join(" · ");
       const duration = formatDuration(s.first_seen_at, s.last_seen_at);
       const badge = cacheBadge(s);
+      const when = formatSessionWhen(s.last_seen_at);
       return `<div class="session-row" onclick="location.href='#/sessions/${encodeURIComponent(s.id)}'">
         <div class="session-info">
           ${title}
@@ -525,6 +560,7 @@ function sessionsRows(sessions) {
           <div class="session-meta">${meta || '<span class="muted">—</span>'}</div>
         </div>
         <div class="session-stats">
+          <span class="session-when" title="${esc(s.last_seen_at || "")}">${esc(when)}</span>
           <span class="stat">${num(s.request_count)} reqs</span>
           ${badge}
           <span class="stat num">${cost(s.cost)}</span>
@@ -1013,7 +1049,7 @@ function detailPanelHtml(r, stack) {
       <div class="k">latency</div><div class="v">${r.latency_ms == null ? "—" : num(r.latency_ms) + " ms"}</div>
       <div class="k">tokens (in)</div><div class="v">${num(totalIn)}${totalIn > 0 ? ` (${num(r.input_tokens ?? 0)} new + ${num(r.cached_input_tokens ?? 0)} cached${r.cache_creation_input_tokens ? ` + ${num(r.cache_creation_input_tokens)} write` : ""})` : ""}</div>
       <div class="k">tokens (out)</div><div class="v">${r.output_tokens != null ? num(r.output_tokens) : "—"}</div>
-      <div class="k">cost</div><div class="v">${cost(r.cost)}</div>
+      <div class="k">cost</div><div class="v">${costWithSource(r.cost, r.cost_source)}</div>
     </div>
     ${searchSummaryHtml}
     ${toolsHtml}
@@ -1024,14 +1060,7 @@ function detailPanelHtml(r, stack) {
 
 async function sessionDetail(id) {
   const [
-    {
-      session,
-      requests,
-      analysis,
-      recommendations,
-      regenerations,
-      searchReadChains,
-    },
+    { session, requests, analysis, regenerations, searchReadChains, health },
     commands,
     toolCalls,
   ] = await Promise.all([
@@ -1116,6 +1145,7 @@ async function sessionDetail(id) {
     <div class="crumb"><a href="#/sessions">Sessions</a> / ${shortId(session.id)}</div>
     <h2>${session.title ? esc(session.title) : `Session ${shortId(session.id)}`} ${deleteBtn(`/sessions/${encodeURIComponent(session.id)}`, `session ${shortId(session.id)}`, false)}</h2>
     ${session.summary ? `<blockquote class="session-summary"><pre>${esc(session.summary)}</pre></blockquote>` : ""}
+    ${healthHtml(health)}
     <div class="cards">
       <div class="card"><div class="label">Cost</div><div class="value">${cost(totalCost)}</div></div>
       <div class="card"><div class="label">Requests</div><div class="value">${num(requests.length)}</div></div>
@@ -1131,8 +1161,6 @@ async function sessionDetail(id) {
         ${selectedDetail ? detailPanelHtml(selectedDetail, selectedStack) : `<div class="detail-empty"><p class="muted">Select a request to see details</p></div>`}
       </div>
     </div>
-    <h2>Recommendations</h2>
-    ${recommendationsHtml(recommendations)}
     <h2>Cost by kind</h2>
     ${costByKind(requests)}
     <h2>Context growth</h2>
@@ -1147,15 +1175,53 @@ async function sessionDetail(id) {
     ${repeatedTable(analysis.repeated)}`;
 }
 
-function recommendationsHtml(recs) {
-  if (!recs || !recs.length)
-    return `<p class="empty">No issues detected (run <code>aap parse</code> first if metrics look empty).</p>`;
-  return `<div class="recs">${recs
+function adviceHtml(advice) {
+  const items = advice?.items || [];
+  if (!items.length) return "";
+  const sevClass = { error: "high", warn: "warn", info: "info" };
+  return `<div class="recs">${items
     .map(
-      (r) =>
-        `<div class="rec rec-${esc(r.severity)}"><span class="rec-sev">${esc(r.severity)}</span><div class="rec-body"><div class="rec-title">${esc(r.title)}</div><div class="rec-detail muted">${esc(r.detail)}</div></div></div>`,
+      (item) => `<div class="rec rec-${sevClass[item.severity] || "info"}">
+        <span class="rec-sev">${esc(item.severity)}</span>
+        <div class="rec-body">
+          <div class="rec-title">${esc(item.title)} — ${item.sessions.length} session(s)</div>
+          <div class="rec-detail muted">${esc(item.detail)}</div>
+        </div>
+      </div>`,
     )
     .join("")}</div>`;
+}
+
+function healthHtml(health) {
+  if (!health) return "";
+  const issues = health.issues || [];
+  const status = health.status || "healthy";
+  const sevClass = { error: "high", warn: "warn", info: "info" };
+  const items = issues
+    .map(
+      (issue) => `<div class="rec rec-${sevClass[issue.severity] || "info"}">
+        <span class="rec-sev">${esc(issue.severity)}</span>
+        <div class="rec-body">
+          <div class="rec-title">${esc(issue.title)}</div>
+          <div class="rec-detail muted">${esc(issue.detail)}</div>
+          ${
+            issue.requestIds && issue.requestIds.length
+              ? `<div class="rec-evidence mono muted">${issue.requestIds.map((id) => `<a href="#/requests/${encodeURIComponent(id)}">${shortId(id)}</a>`).join(" · ")}</div>`
+              : ""
+          }
+        </div>
+      </div>`,
+    )
+    .join("");
+
+  return `<section class="health-panel health-${esc(status)}">
+    <div class="health-head">
+      <span class="health-badge health-${esc(status)}">${esc(status)}</span>
+      <span class="health-score">${health.score ?? "—"}<span class="muted">/100</span></span>
+      <span class="muted">${num(health.requests ?? 0)} requests · ${Math.round((health.cacheHitRate ?? 0) * 100)}% cache · ${num(health.errors ?? 0)} errors · ${num(health.unpriced ?? 0)} unpriced</span>
+    </div>
+    ${items || '<p class="empty">No issues detected.</p>'}
+  </section>`;
 }
 
 // Break down a session's cost/tokens by request kind, so agent-initiated calls
@@ -1262,7 +1328,7 @@ async function requestDetail(id) {
       <div class="k">system prompt</div><div class="v">~${num(r.system_tokens ?? 0)} tok</div>
       <div class="k">tools defined</div><div class="v">${r.tools_defined ?? "—"} (~${num(r.tools_tokens ?? 0)} tok)</div>
       <div class="k">stop reason</div><div class="v">${esc(r.stop_reason) || "—"}</div>
-      <div class="k">cost</div><div class="v">${cost(r.cost)}</div>
+      <div class="k">cost</div><div class="v">${costWithSource(r.cost, r.cost_source)}</div>
       <div class="k">bytes</div><div class="v">req ${fmtBytes(r.request_bytes)} / resp ${fmtBytes(r.response_bytes)}</div>
     </div>
     <h2>Tool calls (${toolCalls.length})</h2>
@@ -1358,228 +1424,6 @@ function idleGapsHtml(result) {
   return `<table><thead><tr><th>Bucket</th><th class="num">Gaps</th><th class="num">%</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="muted">${result.totalGaps} total gaps across ${result.sessionsAnalyzed} session(s). ${result.globalBuckets.find((b) => b.bucket === "5m-1h")?.count || 0} gaps in the 5m–1h window would benefit from a 1h cache TTL upgrade.</p>`;
 }
-async function introspections() {
-  let list;
-  try {
-    list = await api("/introspections");
-  } catch {
-    app.innerHTML = `<p class="empty">No introspections yet — run <code>aap intro opencode</code> to start one.</p>`;
-    return;
-  }
-  if (!list || !list.length) {
-    app.innerHTML = `<p class="empty">No introspections yet — run <code>aap intro opencode</code> to start one.</p>`;
-    return;
-  }
-  app.innerHTML = `<h2>Introspections (${list.length})</h2>
-    <div class="intro-list">${list
-      .map((r) => {
-        const scope = r.report?.scope || "—";
-        const summary = r.report?.summary || "";
-        const totalCost = r.report?.cost_profile?.total_cost;
-        const badge = r.hasReport
-          ? '<span class="pill ok">report</span>'
-          : '<span class="pill muted">pending</span>';
-        return `<div class="intro-card-wrap">
-          <a class="intro-card" href="#/introspections/${encodeURIComponent(r.id)}">
-            <div class="intro-card-header">
-              <span class="intro-card-date mono">${esc(r.created)}</span>
-              ${badge}
-            </div>
-            <div class="intro-card-scope">${esc(scope)}</div>
-            ${summary ? `<div class="intro-card-summary muted">${esc(summary.slice(0, 200))}${summary.length > 200 ? "…" : ""}</div>` : ""}
-            ${totalCost != null ? `<div class="intro-card-cost">${cost(totalCost)} total</div>` : ""}
-          </a>
-          ${deleteBtn(`/introspections/${encodeURIComponent(r.id)}`, `introspection ${esc(r.created)}`, true)}
-        </div>`;
-      })
-      .join("")}</div>`;
-}
-
-async function introspectionDetail(id) {
-  let report;
-  try {
-    report = await api(`/introspections/${encodeURIComponent(id)}`);
-  } catch (err) {
-    app.innerHTML = `<p class="error">Error: ${esc(err.message)}</p>`;
-    return;
-  }
-  const graphs = report?.graphs || {};
-  const recs = report?.recommendations || [];
-  const tools = report?.tool_insights?.top_tools || report?.tool_insights || [];
-  const cp = report?.cost_profile || {};
-  const up = report?.usage_profile || {};
-  const sh = report?.session_highlights || [];
-  const amp = report?.tool_insights?.amplification_concerns || [];
-
-  function sevClass(s) {
-    if (s === "high") return "high";
-    if (s === "medium") return "warn";
-    return "info";
-  }
-
-  app.innerHTML = `<div class="crumb"><a href="#/introspections">Introspections</a> / ${esc(id.slice(0, 20))}…</div>
-    <h2>Introspection ${esc(report?.scope || id)} ${deleteBtn(`/introspections/${encodeURIComponent(id)}`, `introspection ${esc(id.slice(0, 20))}`, false)}</h2>
-    <div class="kv">
-      <div class="k">scope</div><div class="v">${esc(report?.scope || "—")}</div>
-      <div class="k">summary</div><div class="v">${esc(report?.summary || "—")}</div>
-    </div>
-    ${
-      cp.total_cost != null
-        ? `
-    <h2>Cost profile</h2>
-    <div class="cards">
-      <div class="card"><div class="label">Total cost</div><div class="value">${cost(cp.total_cost)}</div></div>
-      <div class="card"><div class="label">Avg per session</div><div class="value">${cost(cp.avg_cost_per_session || 0)}</div></div>
-      ${cp.median_session_cost != null ? `<div class="card"><div class="label">Median cost</div><div class="value">${cost(cp.median_session_cost)}</div></div>` : ""}
-      ${cp.most_expensive_session_cost != null ? `<div class="card"><div class="label">Most expensive</div><div class="value">${cost(cp.most_expensive_session_cost)}</div></div>` : ""}
-    </div>`
-        : ""
-    }
-    ${
-      up.total_requests != null
-        ? `
-    <h2>Usage</h2>
-    <div class="cards">
-      <div class="card"><div class="label">Requests</div><div class="value">${num(up.total_requests)}</div></div>
-      <div class="card"><div class="label">Input tokens</div><div class="value">${num(up.total_input_tokens)}</div></div>
-      <div class="card"><div class="label">Output tokens</div><div class="value">${num(up.total_output_tokens)}</div></div>
-      <div class="card"><div class="label">Tool calls</div><div class="value">${num(up.total_tool_calls)}</div></div>
-    </div>`
-        : ""
-    }
-    ${
-      graphs.daily_trend
-        ? `
-    <h2>Daily trend</h2>
-    ${timelineChart(graphs.daily_trend)}
-    `
-        : ""
-    }
-    ${
-      tools.length
-        ? `
-    <h2>Tool insights</h2>
-    <table><thead><tr><th>Tool</th><th class="num">Calls</th><th class="num">Result tokens</th><th class="num">Errors</th></tr></thead><tbody>
-    ${tools
-      .map((t) => {
-        const errs = t.error_count || 0;
-        const errHtml =
-          errs > 0
-            ? `<span class="err">${errs} (${((errs / (t.count || t.call_count || 1)) * 100).toFixed(0)}%)</span>`
-            : "—";
-        return `<tr><td>${esc(t.name)}</td><td class="num">${num(t.count || t.call_count || 0)}</td><td class="num">~${num(t.result_tokens || 0)}</td><td class="num">${errHtml}</td></tr>`;
-      })
-      .join("")}
-    </tbody></table>`
-        : ""
-    }
-    ${
-      amp.length
-        ? `
-    <div class="recs" style="margin-top:10px">${amp
-      .map(
-        (a) =>
-          `<div class="rec rec-warn"><span class="rec-sev">amp</span><div class="rec-body"><div class="rec-title">${esc(a.issue || "")}</div><div class="rec-detail muted">${esc(a.suggestion || "")}</div></div></div>`,
-      )
-      .join("")}</div>`
-        : ""
-    }
-    ${
-      sh.length
-        ? `
-    <h2>Session highlights</h2>
-    <table><thead><tr><th>Session</th><th class="num">Reqs</th><th class="num">Cost</th><th class="num">Duration</th><th>Top tool</th><th>Note</th></tr></thead><tbody>
-    ${sh
-      .map(
-        (s) =>
-          `<tr><td><a class="mono" href="#/requests/${esc(s.id)}">${shortId(s.id)}</a></td><td class="num">${num(s.requests)}</td><td class="num">${cost(s.cost)}</td><td class="num">${s.duration_minutes != null ? num(s.duration_minutes) + "m" : "—"}</td><td>${esc(s.top_tool || "—")}</td><td class="muted">${esc(s.note || "—")}</td></tr>`,
-      )
-      .join("")}</tbody></table>`
-        : ""
-    }
-    ${
-      graphs.cost_by_project
-        ? `
-    <h2>Cost by project</h2>
-    ${projectBars(graphs.cost_by_project)}
-    `
-        : ""
-    }
-    ${
-      recs.length
-        ? `
-    <h2>Recommendations</h2>
-    <div class="recs">${recs
-      .map((r) => {
-        if (typeof r === "string") {
-          return `<div class="rec rec-info"><span class="rec-sev">info</span><div class="rec-body"><div class="rec-title">${esc(r)}</div></div></div>`;
-        }
-        const title = r.title || r.finding || r.summary || "";
-        const detail = r.detail || r.suggestion || r.description || "";
-        const sev = sevClass(r.severity || r.level || "info");
-        return `<div class="rec rec-${sev}"><span class="rec-sev">${esc(r.severity || r.level || "info")}</span><div class="rec-body"><div class="rec-title">${esc(title)}</div>${detail ? `<div class="rec-detail muted">${esc(detail)}</div>` : ""}</div></div>`;
-      })
-      .join("")}</div>
-    `
-        : ""
-    }
-    ${
-      graphs.tool_usage
-        ? `
-    <h2>Tool usage</h2>
-    ${toolBars(graphs.tool_usage.map((t) => ({ name: t.tool || t.name, count: t.calls || t.count || 0, result_tokens: t.result_tokens || 0 })))}
-    `
-        : ""
-    }`;
-}
-
-function timelineChart(entries) {
-  if (!entries || !entries.length)
-    return `<p class="empty">No timeline data.</p>`;
-  const max = Math.max(...entries.map((e) => e.cost || 0), 1);
-  const w = 640;
-  const h = 120;
-  const pad = 28;
-  const stepX = (w - pad * 2) / (entries.length - 1 || 1);
-  const xy = (v, i) => {
-    const x = pad + i * stepX;
-    const y = h - pad - (v / max) * (h - pad * 2);
-    return [x, y];
-  };
-  const line = entries.map((e, i) => xy(e.cost || 0, i).join(",")).join(" ");
-  const dots = entries
-    .map((e, i) => {
-      if (!e.cost) return "";
-      const [x, y] = xy(e.cost, i);
-      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" class="dot-write" />`;
-    })
-    .join("");
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" width="100%" preserveAspectRatio="xMidYMid meet">
-    <text x="${pad}" y="14" class="axis-label">cost per day (max ${cost(max)})</text>
-    <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" class="axis" />
-    <polyline points="${line}" class="line line-total" fill="none" />
-    ${dots}
-  </svg>
-  <div class="chart-legend">
-    <span class="lg lg-total">cost per day</span>
-  </div>`;
-}
-function projectBars(items) {
-  if (!items || !items.length) return `<p class="empty">No project data.</p>`;
-  const max = Math.max(...items.map((p) => p.cost || p.total_cost || 0), 0.01);
-  return `<div class="bars">${items
-    .map((p) => {
-      const label = p.project || p.repo || p.cwd || "?";
-      const costVal = p.cost || p.total_cost || 0;
-      const sessions =
-        p.sessions || p.session_count
-          ? ` · ${p.sessions || p.session_count} sessions`
-          : "";
-      return `<div class="bar-row"><span class="bar-label mono">${esc((label || "").slice(0, 40))}</span><span class="bar-track"><span class="bar-fill" style="width:${((costVal / max) * 100).toFixed(1)}%"></span></span><span class="bar-val num">${cost(costVal)}${sessions}</span></div>`;
-    })
-    .join("")}</div>`;
-}
-
 const SEARCH_KINDS = [
   "prompt",
   "response",
@@ -1892,6 +1736,17 @@ let currentHash = "/";
 
 async function render() {
   currentHash = location.hash.slice(1) || "/";
+  const navFor =
+    currentHash.startsWith("/sessions") || currentHash.startsWith("/requests")
+      ? "#/sessions"
+      : currentHash.startsWith("/models")
+        ? "#/models"
+        : currentHash.startsWith("/search")
+          ? "#/search"
+          : "#/";
+  document.querySelectorAll(".nav-link").forEach((a) => {
+    a.classList.toggle("active", a.getAttribute("href") === navFor);
+  });
   try {
     if (currentHash === "/") return await dashboard();
     if (currentHash === "/sessions") return await sessions();
@@ -1902,9 +1757,6 @@ async function render() {
     if (s) return await sessionDetail(decodeURIComponent(s[1]));
     const q = currentHash.match(/^\/requests\/(.+)$/);
     if (q) return await requestDetail(decodeURIComponent(q[1]));
-    if (currentHash === "/introspections") return await introspections();
-    const i = currentHash.match(/^\/introspections\/(.+)$/);
-    if (i) return await introspectionDetail(decodeURIComponent(i[1]));
     app.innerHTML = `<p class="empty">Not found.</p>`;
   } catch (err) {
     app.innerHTML = `<p class="error">Error: ${esc(err.message)}</p>`;

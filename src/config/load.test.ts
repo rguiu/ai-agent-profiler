@@ -49,6 +49,17 @@ describe("loadConfig", () => {
     expect(config.server.port).toBe(9000);
   });
 
+  it("defaults bundled pricing on and honours AAP_COST_BUILTIN=0", () => {
+    expect(loadConfig(writeConfig(MINIMAL), {}).cost.builtin).toBe(true);
+    expect(
+      loadConfig(writeConfig(MINIMAL), { AAP_COST_BUILTIN: "0" }).cost.builtin,
+    ).toBe(false);
+    expect(
+      loadConfig(writeConfig(MINIMAL), { AAP_COST_BUILTIN: "false" }).cost
+        .builtin,
+    ).toBe(false);
+  });
+
   it("throws when no providers are configured", () => {
     expect(() =>
       loadConfig(writeConfig(`[server]\nport = 8080\n`), {}),

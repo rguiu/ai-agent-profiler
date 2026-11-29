@@ -61,6 +61,7 @@ async function startStack(opts: { ollama?: boolean } = {}): Promise<Stack> {
     pricing: {},
     throttle: { maxConcurrent: 8, maxQueued: 64, timeoutMs: 180000 },
     search: { enabled: false, intervalMs: 5000, batchSize: 50 },
+    cost: { builtin: true },
   };
   if (opts.ollama) {
     config.providers.ollama = { upstream: `http://127.0.0.1:${upstreamPort}` };

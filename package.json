@@ -7,7 +7,14 @@
   "author": "Raul Guiu <raulguiu@gmail.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/anomalyco/ai-agent-profiler.git"
+    "url": "git+https://github.com/rguiu/ai-agent-profiler.git"
+  },
+  "homepage": "https://rguiu.github.io/ai-agent-profiler/",
+  "bugs": {
+    "url": "https://github.com/rguiu/ai-agent-profiler/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "ai",
@@ -27,7 +34,11 @@
   "files": [
     "dist",
     "web",
-    "config.example.toml"
+    "config.example.toml",
+    "!dist/**/*.test.js",
+    "!dist/**/*.test.d.ts",
+    "!dist/**/*.test.js.map",
+    "!dist/**/*.map"
   ],
   "scripts": {
     "dev": "tsx src/cli/aap.ts",
