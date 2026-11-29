@@ -244,11 +244,26 @@ describe("Store", () => {
     store.upsertSession({ id: "s1", startedAt: "t" });
     store.updateSessionTitle("s1", "Debug auth issue");
     store.updateSessionSummary("s1", "Fixed OAuth token refresh.");
+    for (const [id, provider] of [
+      ["r1", "deepseek"],
+      ["r2", "ollama"],
+    ] as const) {
+      store.insertRequest({
+        id,
+        sessionId: "s1",
+        provider,
+        method: "POST",
+        path: "/x",
+        traceFile: "/t.ndjson",
+        startedAt: "t",
+      });
+    }
     const sessions = store.listSessions();
     store.close();
     expect(sessions).toHaveLength(1);
     expect(sessions[0]?.title).toBe("Debug auth issue");
     expect(sessions[0]?.summary).toBe("Fixed OAuth token refresh.");
+    expect(sessions[0]?.providers.sort()).toEqual(["deepseek", "ollama"]);
   });
 
   it("stores and reads back session metadata", () => {

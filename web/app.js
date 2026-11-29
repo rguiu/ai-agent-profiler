@@ -537,37 +537,43 @@ function sessionsRows(sessions) {
   if (!sessions.length) return `<p class="empty">No sessions captured yet.</p>`;
   return sessions
     .map((s) => {
-      const title = s.title
-        ? `<a class="session-title" href="#/sessions/${encodeURIComponent(s.id)}">${esc(s.title)}</a>`
+      const recap = s.summary || s.title;
+      const title = recap
+        ? `<a class="session-title" href="#/sessions/${encodeURIComponent(s.id)}" title="${esc(s.title || recap)}">${esc(recap)}</a>`
         : `<a class="session-title mono" href="#/sessions/${encodeURIComponent(s.id)}">${shortId(s.id)}</a>`;
-      const summary = s.summary
-        ? `<div class="session-summary muted">${esc(s.summary.slice(0, 140))}${s.summary.length > 140 ? "…" : ""}</div>`
-        : "";
+      const providerBadges = (s.providers || [])
+        .map(
+          (p) =>
+            `<span class="provider-badge provider-${esc(p)}">${esc(p)}</span>`,
+        )
+        .join("");
       const meta = [
         s.client
           ? `<span class="provider-badge provider-${esc(s.client)}">${esc(s.client)}</span>`
           : "",
+        providerBadges,
         s.cwd ? `<span class="mono muted">${esc(s.cwd)}</span>` : "",
       ]
         .filter(Boolean)
-        .join(" · ");
+        .join("");
       const duration = formatDuration(s.first_seen_at, s.last_seen_at);
       const badge = cacheBadge(s);
       const when = formatSessionWhen(s.last_seen_at);
       return `<div class="session-row" onclick="location.href='#/sessions/${encodeURIComponent(s.id)}'">
         <div class="session-info">
           ${title}
-          ${summary}
-          <div class="session-meta">${meta || '<span class="muted">—</span>'}</div>
+          <div class="session-sub">
+            <span class="session-meta">${meta || '<span class="muted">—</span>'}</span>
+            <div class="session-stats">
+              <span class="session-when" title="${esc(s.last_seen_at || "")}">${esc(when)}</span>
+              <span class="stat">${num(s.request_count)} reqs</span>
+              ${badge}
+              <span class="stat num">${cost(s.cost)}</span>
+              <span class="stat muted">${duration}</span>
+              ${deleteBtn(`/sessions/${encodeURIComponent(s.id)}`, `session ${shortId(s.id)}`, true)}
+            </div>
+          </div>
         </div>
-        <div class="session-stats">
-          <span class="session-when" title="${esc(s.last_seen_at || "")}">${esc(when)}</span>
-          <span class="stat">${num(s.request_count)} reqs</span>
-          ${badge}
-          <span class="stat num">${cost(s.cost)}</span>
-          <span class="stat muted">${duration}</span>
-        </div>
-        <div class="session-delete">${deleteBtn(`/sessions/${encodeURIComponent(s.id)}`, `session ${shortId(s.id)}`, true)}</div>
       </div>`;
     })
     .join("");
@@ -1134,6 +1140,9 @@ async function sessionDetail(id) {
   const totalInput =
     analysis.context.input_tokens_total +
     analysis.context.cached_input_tokens_total;
+  const providers = [
+    ...new Set(requests.map((r) => r.provider).filter(Boolean)),
+  ];
   const cacheRate =
     totalInput > 0
       ? Math.round(
@@ -1153,6 +1162,7 @@ async function sessionDetail(id) {
       <div class="card"><div class="label">Cache</div><div class="value">${cacheRate}%</div></div>
       <div class="card"><div class="label">Duration</div><div class="value">${duration}</div></div>
       ${session.client ? `<div class="card"><div class="label">Client</div><div class="value mono">${esc(session.client)}</div></div>` : ""}
+      ${providers.length ? `<div class="card"><div class="label">Provider${providers.length > 1 ? "s" : ""}</div><div class="value mono">${esc(providers.join(" + "))}</div></div>` : ""}
     </div>
     <div class="split-layout">
       <div class="conversation-panel">

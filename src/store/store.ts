@@ -165,6 +165,8 @@ export interface SessionSummary {
   meta: Record<string, string> | null;
   title: string | null;
   summary: string | null;
+  /** Distinct route providers seen in the session (e.g. `opencode`+`ollama`). */
+  providers: string[];
 }
 
 export interface SessionRow {
@@ -556,7 +558,8 @@ export class Store {
              COALESCE(SUM(m.cached_input_tokens), 0) AS cached_input_tokens,
              COALESCE(SUM(m.output_tokens), 0) AS output_tokens,
              COALESCE(SUM(m.cost), 0) AS cost,
-             COALESCE(SUM(m.tool_call_count), 0) AS tool_calls
+             COALESCE(SUM(m.tool_call_count), 0) AS tool_calls,
+             GROUP_CONCAT(DISTINCT r.provider) AS providers
       FROM sessions s
       LEFT JOIN requests r ON r.session_id = s.id
       LEFT JOIN metrics m ON m.request_id = r.id
@@ -815,9 +818,16 @@ export class Store {
 
   listSessions(): SessionSummary[] {
     const rows = this.listSessionsStmt.all() as Array<
-      Omit<SessionSummary, "meta"> & { meta: string | null }
+      Omit<SessionSummary, "meta" | "providers"> & {
+        meta: string | null;
+        providers: string | null;
+      }
     >;
-    return rows.map((row) => ({ ...row, meta: parseMeta(row.meta) }));
+    return rows.map((row) => ({
+      ...row,
+      meta: parseMeta(row.meta),
+      providers: row.providers ? row.providers.split(",") : [],
+    }));
   }
 
   getSession(id: string): SessionDetail | undefined {
