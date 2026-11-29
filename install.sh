@@ -58,7 +58,11 @@ echo "storage dir: $DATA"
 command -v npm >/dev/null 2>&1 || {
   echo "error: npm not found — install Node.js >= 20 first" >&2; exit 1; }
 echo "==> installing dependencies + building + linking aap ..."
-( cd "$HERE" && npm install && npm run build )
+# tsc writes dist/cli/aap.js mode 644 on a fresh clone (it only keeps the mode of
+# an existing file), which makes the bin target non-executable -> `aap: permission
+# denied`. Add the exec bit explicitly so both `npm link` and a direct
+# `node dist/cli/aap.js` work.
+( cd "$HERE" && npm install && npm run build && chmod +x "$HERE/dist/cli/aap.js" )
 # `npm link` writes to the global prefix and often fails with EACCES when that
 # prefix isn't user-writable. Don't let it abort the install: the config is
 # already set up, and the user can link manually or run via `node dist/cli/aap.js`.
