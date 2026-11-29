@@ -22,9 +22,11 @@ import { reportSession } from "./report.js";
 import { route } from "./route.js";
 import { run } from "./run.js";
 import { searchCli } from "./search.js";
+import { statusline } from "./statusline.js";
 import { serve } from "./serve.js";
 import { sessions } from "./sessions.js";
 import { tag } from "./tag.js";
+import { top } from "./top.js";
 import { usage } from "./usage.js";
 
 const require = createRequire(import.meta.url);
@@ -51,6 +53,8 @@ Usage:
   aap parse [--all]    Derive metrics from captured traces
   aap pricing          Inspect the cost model (list | check | suggest)
   aap usage [--days N] Daily/model spend summary (ccusage-style)
+  aap top              Live view of the newest session (--once, --json)
+  aap statusline       One-line spend/cache summary for a shell status bar
   aap index [--all]    Build the full-text search index from captured traces
   aap import           Import agent-native transcripts (Claude Code, opencode) into search
   aap search <query>   Search indexed history (prompts, responses, tools, errors)
@@ -113,6 +117,12 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "commands":
       commands(argv.slice(1));
+      return;
+    case "top":
+      top(argv.slice(1));
+      return;
+    case "statusline":
+      statusline(argv.slice(1));
       return;
     case "tag":
       tag(argv.slice(1));

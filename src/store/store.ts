@@ -701,7 +701,7 @@ export class Store {
     this.trendStmt = db.prepare(`
       SELECT DATE(r.started_at) AS date,
              COALESCE(SUM(m.cached_input_tokens), 0) AS cached_tokens,
-             COALESCE(SUM(m.input_tokens + m.cached_input_tokens), 0) AS total_tokens,
+             COALESCE(SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.cached_input_tokens, 0)), 0) AS total_tokens,
              COALESCE(SUM(m.cost), 0) AS cost,
              COUNT(*) AS requests
       FROM requests r
@@ -1354,6 +1354,31 @@ export class Store {
 
   stats(): Stats {
     return this.statsStmt.get() as Stats;
+  }
+
+  /** Totals for the local calendar day — what a status line wants. */
+  todayTotals(): {
+    requests: number;
+    tokens: number;
+    cached: number;
+    cost: number;
+  } {
+    return this.db
+      .prepare(
+        `SELECT COUNT(*) AS requests,
+                COALESCE(SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.cached_input_tokens, 0)), 0) AS tokens,
+                COALESCE(SUM(m.cached_input_tokens), 0) AS cached,
+                COALESCE(SUM(m.cost), 0) AS cost
+         FROM requests r
+         JOIN metrics m ON m.request_id = r.id
+         WHERE DATE(r.started_at, 'localtime') = DATE('now', 'localtime')`,
+      )
+      .get() as {
+      requests: number;
+      tokens: number;
+      cached: number;
+      cost: number;
+    };
   }
 
   kindBreakdown(): KindBreakdown[] {
