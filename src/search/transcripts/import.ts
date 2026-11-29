@@ -1,6 +1,8 @@
 import type { Store } from "../../store/index.js";
 import type { SearchStore } from "../search-store.js";
 import { discoverClaudeTranscripts, importClaudeTranscript } from "./claude.js";
+import { discoverCodexRollouts, importCodexRollout } from "./codex.js";
+import { discoverGeminiSessions, importGeminiSession } from "./gemini.js";
 import { importOpencode, type ProxiedSessionWindow } from "./opencode.js";
 
 export interface TranscriptImportSummary {
@@ -9,12 +11,18 @@ export interface TranscriptImportSummary {
   opencodeSessions: number;
   opencodeSkippedProxied: number;
   opencodeMessages: number;
+  codexTranscripts: number;
+  codexMessages: number;
+  geminiSessions: number;
+  geminiMessages: number;
   chunks: number;
 }
 
 export interface TranscriptImportOptions {
   claude?: boolean;
   opencode?: boolean;
+  codex?: boolean;
+  gemini?: boolean;
   // Import opencode sessions even when a proxied session overlaps.
   includeProxied?: boolean;
   home?: string;
@@ -36,6 +44,10 @@ export function runTranscriptImport(
     opencodeSessions: 0,
     opencodeSkippedProxied: 0,
     opencodeMessages: 0,
+    codexTranscripts: 0,
+    codexMessages: 0,
+    geminiSessions: 0,
+    geminiMessages: 0,
     chunks: 0,
   };
   const indexed = search.indexedRequestIds();
@@ -69,6 +81,32 @@ export function runTranscriptImport(
     summary.opencodeSkippedProxied = result.skippedProxied;
     summary.opencodeMessages = result.messages;
     summary.chunks += result.chunks;
+  }
+
+  if (opts.codex !== false) {
+    for (const path of discoverCodexRollouts(opts.home)) {
+      try {
+        const result = importCodexRollout(path, search, indexed);
+        summary.codexTranscripts += result.transcripts;
+        summary.codexMessages += result.messages;
+        summary.chunks += result.chunks;
+      } catch (err) {
+        console.error(`import: ${path} failed: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  if (opts.gemini !== false) {
+    for (const path of discoverGeminiSessions(opts.home)) {
+      try {
+        const result = importGeminiSession(path, search, indexed);
+        summary.geminiSessions += result.sessions;
+        summary.geminiMessages += result.messages;
+        summary.chunks += result.chunks;
+      } catch (err) {
+        console.error(`import: ${path} failed: ${(err as Error).message}`);
+      }
+    }
   }
 
   return summary;
