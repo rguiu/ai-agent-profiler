@@ -6,6 +6,7 @@ import { analyzeClaude } from "./analyze-claude.js";
 import { checkRegressions } from "./check.js";
 import { commands } from "./commands.js";
 import { compareSessions } from "./compare.js";
+import { demo } from "./demo.js";
 import { doctor } from "./doctor.js";
 import { exportSession } from "./export.js";
 import { health } from "./health.js";
@@ -40,6 +41,7 @@ function printHelp(): void {
   console.log(`aap — AI Agent Profiler
 
 Usage:
+  aap demo             Seed synthetic sessions and show what aap finds (no agent needed)
   aap install          Set up ~/.aap/config.toml from the example config
   aap doctor           Check config, storage, port, agent and parse health
   aap serve            Start the profiler proxy
@@ -124,6 +126,9 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "analyze-claude":
       analyzeClaude(argv.slice(1));
+      return;
+    case "demo":
+      await demo(argv.slice(1));
       return;
     case "install":
       install();
