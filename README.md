@@ -364,9 +364,6 @@ npm run build
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — design, routing, storage, security.
 - [`ROADMAP.md`](ROADMAP.md) — what is next.
-- [`docs/UPDATES-AND-OPPORTUNITIES.md`](docs/UPDATES-AND-OPPORTUNITIES.md) — recent changes,
-  session findings and competitor scan.
-- [`docs/IMPROVEMENT-PLAN.md`](docs/IMPROVEMENT-PLAN.md) — install/security/feature plan.
 - [`docs/REQUEST-KINDS.md`](docs/REQUEST-KINDS.md) — request classification.
 - [`VISION.md`](VISION.md) — why this exists.
 
