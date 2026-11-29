@@ -130,6 +130,7 @@ aap health [session-id]   # per-session issues, score and request evidence
 aap advise [--since N]    # what to fix first, across sessions
 aap usage [--days N]      # daily/model spend
 aap pricing [list|check|suggest]
+aap top                   # live view of the newest session (--once, --json)
 aap commands              # shell commands by token cost
 aap sessions              # captured sessions
 aap compare --by model    # aggregate model/harness/kind/project comparison
@@ -148,6 +149,7 @@ aap export <session-id>           # Markdown (--json for JSON)
 aap compare --by model --json     # machine-readable aggregate
 aap search "zeta port race"       # search prompts/responses/tools/errors
 aap mcp                           # stdio MCP server for an agent
+aap statusline                    # one line for a shell prompt / status bar
 aap config                        # print resolved config
 aap --version
 ```

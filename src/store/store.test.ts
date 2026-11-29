@@ -451,3 +451,60 @@ describe("Store", () => {
     expect(pending).toEqual(["older", "newer"]);
   });
 });
+
+describe("trend token totals", () => {
+  it("counts input when a provider reports no cache fields (NULL)", () => {
+    const store = openStore(tmpDir());
+    const started = new Date().toISOString();
+    store.upsertSession({
+      id: "s-null",
+      client: "opencode",
+      startedAt: started,
+    });
+    store.insertRequest({
+      id: "r-null",
+      sessionId: "s-null",
+      provider: "openai",
+      method: "POST",
+      path: "/v1/chat/completions",
+      traceFile: "/t-null",
+      startedAt: started,
+    });
+    store.finishRequest("r-null", {
+      status: 200,
+      latencyMs: 1,
+      requestBytes: 1,
+      responseBytes: 1,
+      endedAt: started,
+      error: null,
+    });
+    store.upsertMetrics({
+      requestId: "r-null",
+      format: "openai",
+      model: "deepseek-v4.1-flash",
+      inputTokens: 1200,
+      cachedInputTokens: null,
+      cacheCreationTokens: null,
+      outputTokens: 40,
+      stopReason: "stop",
+      streaming: 0,
+      toolCallCount: 0,
+      cost: 0.0004,
+      parsedAt: started,
+      messageCount: 1,
+      systemTokens: 0,
+      toolsDefined: 0,
+      toolsTokens: 0,
+      kind: "main",
+    });
+
+    const [row] = store.trend(1);
+    const today = store.todayTotals();
+    store.close();
+
+    // SUM(input + NULL) is NULL in SQLite; the query must coalesce the addends
+    // or every OpenAI/Ollama request silently disappears from the totals.
+    expect(row?.total_tokens).toBe(1200);
+    expect(today.tokens).toBe(1200);
+  });
+});
