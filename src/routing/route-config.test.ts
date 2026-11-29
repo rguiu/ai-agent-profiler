@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   claudeSettingsPatch,
   clientConfigPath,
+  configHasPatch,
   isRouted,
   mergeConfig,
   opencodeConfigPatch,
@@ -183,6 +184,32 @@ describe("isRouted", () => {
         ORIGIN,
       ),
     ).toBe(false);
+  });
+});
+
+describe("configHasPatch", () => {
+  it("is true only when every patched leaf is already present", () => {
+    const routed = mergeConfig({}, opencodeConfigPatch(ORIGIN, providers));
+    const patch = opencodeConfigPatch(ORIGIN, providers);
+    expect(configHasPatch(routed, patch)).toBe(true);
+
+    // A sibling provider routed earlier must not hide one added later.
+    const withOllama = opencodeConfigPatch(ORIGIN, {
+      ...providers,
+      ollama: { upstream: "http://127.0.0.1:11434" },
+    });
+    expect(configHasPatch(routed, withOllama)).toBe(false);
+    expect(configHasPatch(mergeConfig(routed, withOllama), withOllama)).toBe(
+      true,
+    );
+  });
+
+  it("compares scalars and arrays exactly", () => {
+    expect(configHasPatch({ a: [1, 2], b: "x" }, { a: [1, 2] })).toBe(true);
+    expect(configHasPatch({ a: [1, 2], b: "x" }, { a: [1] })).toBe(false);
+    expect(configHasPatch({ b: "x" }, { b: "x" })).toBe(true);
+    expect(configHasPatch({ b: "y" }, { b: "x" })).toBe(false);
+    expect(configHasPatch("x", { b: "x" })).toBe(false);
   });
 });
 

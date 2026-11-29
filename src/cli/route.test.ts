@@ -112,6 +112,26 @@ describe("aap route", () => {
     expect(existsSync(settings)).toBe(false);
   });
 
+  it("adds a provider configured after the first run", async () => {
+    const settings = join(home, ".claude/settings.json");
+    await route(["--write", "claude"]);
+
+    // The user adds a second provider. The file already points at the proxy,
+    // so the old `isRouted` check would report "already routed" and skip it.
+    writeFileSync(
+      configPath,
+      `${CONFIG}\n[providers.openai]\nupstream = "https://api.openai.com"\n`,
+    );
+    await route(["--write", "claude"]);
+    expect(read(settings).env).toMatchObject({
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1/anthropic",
+      OPENAI_BASE_URL: "http://127.0.0.1:1/openai",
+    });
+
+    await route(["--undo"]);
+    expect(existsSync(settings)).toBe(false);
+  });
+
   it("refuses to touch a config file it cannot parse", async () => {
     const settings = join(home, ".claude/settings.json");
     mkdirSync(dirname(settings), { recursive: true });
