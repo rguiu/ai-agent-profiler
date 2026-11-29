@@ -17,11 +17,15 @@ npm install
 npm run build
 npm link
 
+aap demo               # synthetic sessions: see the reports, no agent needed
 aap install            # seed ~/.aap/config.toml and ~/.aap/data/
 aap serve              # terminal 1: proxy + read API
 aap route --write      # once: point claude/opencode/pi at the proxy
 claude                 # terminal 2: use the agent normally
 ```
+
+`aap demo` never touches your real data — it seeds `~/.aap/demo/` with two
+synthetic sessions and prints the `AAP_CONFIG` commands to explore them.
 
 Open **<http://localhost:8080/ui>**.
 
