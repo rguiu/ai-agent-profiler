@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import {
+  budgetLines,
+  collapseRepeats,
+  compactDiff,
+  isDiagnosticLine,
+} from "./semantic.js";
 
 type FilterFn = (input: string, args: string[]) => string;
 
@@ -25,58 +31,32 @@ function gitStatus(input: string): string {
 }
 
 function gitDiff(input: string): string {
-  const lines = input.split("\n");
-  const result: string[] = [];
-  const MAX_HUNK_LINES = 100;
-  for (const line of lines) {
-    result.push(line);
-    if (result.length >= MAX_HUNK_LINES) {
-      result.push("... (truncated)");
-      break;
-    }
-  }
-  return result.join("\n");
+  return compactDiff(input, { maxContext: 2, maxLines: 100 });
 }
 
 function gitShow(input: string): string {
-  const lines = input.split("\n");
-  const result: string[] = [];
-  let inDiff = false;
-  let diffLineCount = 0;
-  const MAX_DIFF = 50;
-  for (const line of lines) {
-    if (line.startsWith("diff --git")) {
-      inDiff = true;
-      diffLineCount = 0;
-    }
-    if (inDiff) {
-      diffLineCount++;
-      if (diffLineCount > MAX_DIFF) continue;
-    }
-    result.push(line);
-  }
-  return result.join("\n");
+  return compactDiff(input, { maxContext: 2, maxLines: 100 });
 }
 
 function grepFilter(input: string): string {
   const lines = input.split("\n").filter((l) => l.trim());
-  const MAX_LINES = 40;
-  const deduped = dedupByFile(lines);
-  return deduped.slice(0, MAX_LINES).join("\n");
-}
-
-function dedupByFile(lines: string[]): string[] {
   const seen = new Map<string, number>();
-  const result: string[] = [];
+  const kept: string[] = [];
+  let omitted = 0;
   for (const line of lines) {
     const file = line.split(":")[0] ?? "";
     const count = seen.get(file) ?? 0;
     if (count < 5) {
-      result.push(line);
+      kept.push(line);
       seen.set(file, count + 1);
+    } else {
+      omitted++;
     }
   }
-  return result;
+  if (omitted > 0) {
+    kept.push(`… ${omitted} more match(es) in files already shown`);
+  }
+  return budgetLines(kept, { max: 41 }).join("\n");
 }
 
 function lsFilter(input: string): string {
@@ -85,26 +65,34 @@ function lsFilter(input: string): string {
   if (lines.length <= MAX + 1) return input.trimEnd();
   const header = lines[0];
   const items = lines.slice(1);
-  return [header, ...items.slice(0, MAX)].join("\n");
+  return [header, ...budgetLines(items, { max: MAX })].join("\n");
 }
 
 function findFilter(input: string): string {
-  return input
+  const lines = input
     .split("\n")
     .filter(
       (l) =>
         !l.includes("Permission denied") &&
         !l.includes("Operation not permitted"),
-    )
-    .slice(0, 60)
-    .join("\n");
+    );
+  return budgetLines(collapseRepeats(lines), {
+    max: 60,
+    keep: isDiagnosticLine,
+  }).join("\n");
 }
 
 function catFilter(input: string): string {
   const lines = input.split("\n");
   const MAX = 60;
   if (lines.length <= MAX) return input.trimEnd();
-  return [...lines.slice(0, MAX), "... (truncated)"].join("\n");
+  // Head + tail, and never drop a line that looks like a failure.
+  return budgetLines(lines, {
+    max: MAX,
+    head: 40,
+    tail: 19,
+    keep: isDiagnosticLine,
+  }).join("\n");
 }
 
 function nodeTestFilter(input: string): string {
@@ -221,13 +209,14 @@ export const REGISTRY: Registry = {
       description: "Passthrough — already semantic (--oneline --decorate -15)",
     },
     show: {
-      description: "Keep commit info + diff stat, limit diff hunks to 50 lines",
+      description:
+        "Keep commit info + changes; unchanged context capped at 2 lines",
       filter: gitShow,
     },
   },
   grep: {
     "": {
-      description: "Dedup by file, max 5 matches/file, max 40 lines total",
+      description: "Up to 5 matches per file, then a count of the rest",
       filter: grepFilter,
     },
   },
@@ -239,7 +228,7 @@ export const REGISTRY: Registry = {
   },
   find: {
     "": {
-      description: "Strip permission errors, limit to 60 results",
+      description: "Strip permission noise, collapse repeats, max 60 results",
       filter: findFilter,
     },
   },
