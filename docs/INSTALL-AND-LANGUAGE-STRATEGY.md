@@ -301,3 +301,56 @@ Replace “tracking here” with the publish PR/issue number when it exists.
 6. Add `aap demo` and the exit receipt (first-run adoption).
 7. Standalone binary/Homebrew only after npm works.
 8. Revisit Go/Rust at the decision gate; default answer remains “not yet”.
+
+---
+
+## 12. Appendix — if rewrite effort were zero, Go or Node?
+
+**Yes: if the rewrite cost were truly zero, Go would be the better default for this
+app.** The decisive factor is not runtime speed; it is distribution and operations.
+
+Why Go wins when effort is free:
+
+- **Install:** one static binary. No Node version matrix, no npm, no native
+  `better-sqlite3` ABI/prebuild problem. `brew`, `curl | sh`, or `go install`.
+- **Operations:** one process, fast startup, low memory, trivial cross-compilation,
+  easy daemon/CLI behavior, simpler `aap doctor` surface.
+- **Shape of the program:** a local HTTP/SSE proxy + CLI is Go’s home turf
+  (`net/http`, `httputil`, `context`, goroutines).
+- **Dashboard:** embed the existing static JS/CSS with `embed.FS`; no Node at runtime.
+- **Storage:** `modernc.org/sqlite` (pure Go, no cgo) or `mattn/go-sqlite3` (cgo,
+  optional). Pure Go removes the native-install cliff entirely.
+- **MCP:** an official Go SDK exists; the server is simple stdio JSON-RPC.
+- **Portability:** Windows native/WSL stops being a special case.
+- **Maintenance:** fewer runtime/install failure modes, one toolchain, one binary.
+
+What Node/TypeScript still wins on, even with a free rewrite:
+
+- **npm/npx reach:** the target user already has Node; `npx ai-agent-profiler` is the
+  lowest-friction trial path. A Go binary needs Homebrew/curl/`go install`.
+- **Existing code and velocity:** 23k lines, 47 test files, and the current analysis
+  rules already work. Rewriting is only “free” in the hypothetical.
+- **MCP/TS ecosystem:** the TypeScript MCP SDK and JSON tooling are more mature.
+- **Shared types:** the UI is vanilla JS today, but a TS/React dashboard would share
+  types more naturally.
+
+Those are mostly transition costs. If effort is zero, they do not outweigh the install
+and ops benefits.
+
+**Runtime performance is not the reason to switch.** A local profiler is I/O-bound
+(streaming bytes, SQLite writes); Node and Go are both fine. Choose Go for distribution,
+not for benchmarks.
+
+**Go or Rust?** If a rewrite happens, Go fits this program better: HTTP proxy, CLI,
+concurrency, simple deployment, pure-Go SQLite, fast iteration. Rust is the stronger
+answer only if extreme throughput/safety becomes the constraint, which is unlikely for a
+local profiler.
+
+**Caveat:** “zero effort” usually means zero implementation effort, not zero maintenance.
+The real question is whether the install/ops savings exceed the cost of losing the
+current TS code and npm reach. They probably do _eventually_, but not while publishing
+an npm package is a one-day fix.
+
+So: **if effort were free, build the core in Go with the dashboard embedded as static
+assets, ship one binary, and keep the data formats/MCP contract stable. Do not build a
+Go library instead; build the app.**
