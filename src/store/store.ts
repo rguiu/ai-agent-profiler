@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS metrics (
   streaming       INTEGER,
   tool_call_count INTEGER,
   cost            REAL,
+  cost_source     TEXT,
   parsed_at       TEXT,
   message_count   INTEGER,
   system_tokens   INTEGER,
@@ -137,6 +138,8 @@ export interface MetricsRow {
   streaming: number;
   toolCallCount: number;
   cost: number | null;
+  /** Where the cost came from: provider | config | builtin. */
+  costSource?: string | null;
   parsedAt: string;
   messageCount: number;
   systemTokens: number;
@@ -197,6 +200,7 @@ export interface SessionRequest {
   output_tokens: number | null;
   stop_reason: string | null;
   cost: number | null;
+  cost_source?: string | null;
   tool_call_count: number | null;
   kind: string | null;
 }
@@ -247,6 +251,7 @@ export interface RequestDetail {
   streaming: number | null;
   tool_call_count: number | null;
   cost: number | null;
+  cost_source?: string | null;
   parsed_at: string | null;
   message_count: number | null;
   system_tokens: number | null;
@@ -299,6 +304,43 @@ export interface ModelSummary {
   latency_p95: number | null;
   cache_hit_rate: number;
   tool_calls: number;
+}
+
+/** Per-model cost coverage, used by `aap pricing check` and data-quality advice. */
+export interface ModelCostStatus {
+  model: string;
+  requests: number;
+  unpriced: number;
+  cost: number;
+}
+
+/**
+ * Aggregation dimensions for `aap compare --by`.
+ * `meta:<key>` groups by a session tag (`aap run --meta harness=…`), which is
+ * how benchmarks and harness experiments should be labelled.
+ */
+export type ComparisonDimension =
+  | "model"
+  | "client"
+  | "provider"
+  | "project"
+  | "harness"
+  | "kind"
+  | `meta:${string}`;
+
+export interface ComparisonGroup {
+  label: string;
+  sessions: number;
+  requests: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  cost: number;
+  toolCalls: number;
+  resultTokens: number;
+  errors: number;
+  avgLatencyMs: number | null;
+  models: string[];
 }
 
 export interface LatencyStats {
@@ -454,11 +496,11 @@ export class Store {
     `);
     this.upsertMetricsStmt = db.prepare(`
       INSERT INTO metrics (request_id, format, model, input_tokens, output_tokens,
-                           stop_reason, streaming, tool_call_count, cost, parsed_at,
+                           stop_reason, streaming, tool_call_count, cost, cost_source, parsed_at,
                            message_count, system_tokens, tools_defined, tools_tokens,
                            cached_input_tokens, cache_creation_input_tokens, kind)
       VALUES (@request_id, @format, @model, @input_tokens, @output_tokens,
-              @stop_reason, @streaming, @tool_call_count, @cost, @parsed_at,
+              @stop_reason, @streaming, @tool_call_count, @cost, @cost_source, @parsed_at,
               @message_count, @system_tokens, @tools_defined, @tools_tokens,
               @cached_input_tokens, @cache_creation_input_tokens, @kind)
       ON CONFLICT(request_id) DO UPDATE SET
@@ -470,6 +512,7 @@ export class Store {
         streaming       = excluded.streaming,
         tool_call_count = excluded.tool_call_count,
         cost            = excluded.cost,
+        cost_source     = excluded.cost_source,
         parsed_at       = excluded.parsed_at,
         message_count   = excluded.message_count,
         system_tokens   = excluded.system_tokens,
@@ -524,7 +567,7 @@ export class Store {
              r.started_at, r.ended_at, r.request_bytes, r.response_bytes, r.error,
              r.keep_alive,
              m.format, m.model, m.input_tokens, m.output_tokens, m.stop_reason,
-             m.cost, m.tool_call_count, m.cached_input_tokens,
+             m.cost, m.cost_source, m.tool_call_count, m.cached_input_tokens,
              m.cache_creation_input_tokens, m.kind
       FROM requests r
       LEFT JOIN metrics m ON m.request_id = r.id
@@ -536,7 +579,7 @@ export class Store {
              r.started_at, r.ended_at, r.status, r.latency_ms,
              r.request_bytes, r.response_bytes, r.error, r.keep_alive,
              m.format, m.model, m.input_tokens, m.output_tokens, m.stop_reason,
-             m.streaming, m.tool_call_count, m.cost, m.parsed_at,
+             m.streaming, m.tool_call_count, m.cost, m.cost_source, m.parsed_at,
              m.message_count, m.system_tokens, m.tools_defined, m.tools_tokens,
              m.cached_input_tokens, m.cache_creation_input_tokens, m.kind
       FROM requests r
@@ -743,6 +786,7 @@ export class Store {
       streaming: row.streaming,
       tool_call_count: row.toolCallCount,
       cost: row.cost,
+      cost_source: row.costSource,
       parsed_at: row.parsedAt,
       message_count: row.messageCount,
       system_tokens: row.systemTokens,
@@ -1035,6 +1079,113 @@ export class Store {
     });
   }
 
+  /** Per-model cost coverage. `unpriced` counts parsed requests whose cost is
+   * still NULL, which is exactly what `aap pricing check` should explain. */
+  modelCostStatus(): ModelCostStatus[] {
+    return this.db
+      .prepare(
+        `SELECT COALESCE(model, '(unknown)') AS model,
+                COUNT(*) AS requests,
+                SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced,
+                COALESCE(SUM(cost), 0) AS cost
+         FROM metrics
+         GROUP BY model
+         ORDER BY requests DESC, model ASC`,
+      )
+      .all() as ModelCostStatus[];
+  }
+
+  /**
+   * Aggregate comparison across models, harnesses, providers, projects or a
+   * session tag. Per-request metrics are summed; per-session cost is the sum of
+   * its requests, so groups with different session lengths stay comparable via
+   * cost/request and tokens/request (computed by the caller/renderer).
+   */
+  groupedComparison(
+    dimension: ComparisonDimension,
+    opts: { since?: string; project?: string } = {},
+  ): ComparisonGroup[] {
+    const expr = comparisonDimensionExpr(dimension);
+    const where = ["r.ended_at IS NOT NULL"];
+    const params: string[] = [];
+    if (opts.since) {
+      where.push("r.started_at >= ?");
+      params.push(opts.since);
+    }
+    if (opts.project) {
+      where.push("s.cwd LIKE '%' || ? || '%'");
+      params.push(opts.project);
+    }
+    const whereSql = where.join(" AND ");
+
+    const rows = this.db
+      .prepare(
+        `SELECT ${expr} AS label,
+                COUNT(DISTINCT r.session_id) AS sessions,
+                COUNT(*) AS requests,
+                COALESCE(SUM(m.input_tokens), 0) AS input_tokens,
+                COALESCE(SUM(m.cached_input_tokens), 0) AS cached_input_tokens,
+                COALESCE(SUM(m.output_tokens), 0) AS output_tokens,
+                COALESCE(SUM(m.cost), 0) AS cost,
+                COALESCE(SUM(m.tool_call_count), 0) AS tool_calls,
+                SUM(CASE WHEN r.status >= 400 OR r.error IS NOT NULL THEN 1 ELSE 0 END) AS errors,
+                AVG(r.latency_ms) AS avg_latency_ms,
+                GROUP_CONCAT(DISTINCT m.model) AS models
+         FROM requests r
+         JOIN sessions s ON s.id = r.session_id
+         LEFT JOIN metrics m ON m.request_id = r.id
+         WHERE ${whereSql}
+         GROUP BY label
+         ORDER BY cost DESC, requests DESC`,
+      )
+      .all(...params) as Array<{
+      label: string;
+      sessions: number;
+      requests: number;
+      input_tokens: number;
+      cached_input_tokens: number;
+      output_tokens: number;
+      cost: number;
+      tool_calls: number;
+      errors: number;
+      avg_latency_ms: number | null;
+      models: string | null;
+    }>;
+
+    // Tool-result tokens come from a separate table; joining it into the main
+    // aggregate would multiply request rows (one row per tool call).
+    const resultRows = this.db
+      .prepare(
+        `SELECT ${expr} AS label,
+                COALESCE(SUM(tc.result_tokens), 0) AS result_tokens
+         FROM tool_calls tc
+         JOIN requests r ON r.id = tc.request_id
+         JOIN sessions s ON s.id = r.session_id
+         LEFT JOIN metrics m ON m.request_id = r.id
+         WHERE ${whereSql}
+         GROUP BY label`,
+      )
+      .all(...params) as Array<{ label: string; result_tokens: number }>;
+    const resultByLabel = new Map(
+      resultRows.map((row) => [row.label, row.result_tokens]),
+    );
+
+    return rows.map((row) => ({
+      label: row.label,
+      sessions: row.sessions,
+      requests: row.requests,
+      inputTokens: row.input_tokens,
+      cachedInputTokens: row.cached_input_tokens,
+      outputTokens: row.output_tokens,
+      cost: row.cost,
+      toolCalls: row.tool_calls,
+      resultTokens: resultByLabel.get(row.label) ?? 0,
+      errors: row.errors,
+      avgLatencyMs: row.avg_latency_ms,
+      models: row.models ? row.models.split(",").filter(Boolean) : [],
+    }));
+  }
+
   private latencyPercentilesByModel(): Map<
     string,
     { p50: number | null; p95: number | null }
@@ -1168,6 +1319,15 @@ export class Store {
     txn(id);
   }
 
+  getSessionTraceFiles(sessionId: string): string[] {
+    const rows = this.db
+      .prepare(
+        "SELECT trace_file FROM requests WHERE session_id = ? AND trace_file IS NOT NULL",
+      )
+      .all(sessionId) as Array<{ trace_file: string }>;
+    return rows.map((row) => row.trace_file);
+  }
+
   getRequest(id: string): RequestDetail | undefined {
     const row = this.getRequestStmt.get(id) as
       Omit<RequestDetail, "toolCalls" | "events"> | undefined;
@@ -1220,7 +1380,7 @@ export class Store {
 }
 
 export function openStore(dir: string): Store {
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new Database(join(dir, "aap.sqlite"));
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
@@ -1237,6 +1397,7 @@ export function openStore(dir: string): Store {
   ensureColumn(db, "metrics", "cached_input_tokens", "INTEGER");
   ensureColumn(db, "metrics", "cache_creation_input_tokens", "INTEGER");
   ensureColumn(db, "metrics", "kind", "TEXT");
+  ensureColumn(db, "metrics", "cost_source", "TEXT");
   ensureColumn(db, "requests", "keep_alive", "INTEGER");
   ensureColumn(db, "requests", "parse_attempts", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "requests", "parse_error", "TEXT");
@@ -1268,6 +1429,30 @@ function parseMeta(value: string | null): Record<string, string> | null {
   } catch {
     return null;
   }
+}
+
+// Only these SQL expressions may reach a GROUP BY. The dimension is accepted
+// from CLI/API input, so it is an allowlist rather than string interpolation.
+function comparisonDimensionExpr(dimension: ComparisonDimension): string {
+  switch (dimension) {
+    case "model":
+      return "COALESCE(m.model, '(unknown)')";
+    case "client":
+      return "COALESCE(s.client, '(unknown)')";
+    case "provider":
+      return "COALESCE(r.provider, '(unknown)')";
+    case "project":
+      return "COALESCE(s.cwd, '(unknown)')";
+    case "harness":
+      return "COALESCE(json_extract(s.meta, '$.harness'), s.client, '(unknown)')";
+    case "kind":
+      return "COALESCE(m.kind, '(unknown)')";
+  }
+  const key = dimension.slice("meta:".length);
+  if (!/^[A-Za-z0-9_-]+$/.test(key)) {
+    throw new Error(`invalid comparison tag: ${JSON.stringify(key)}`);
+  }
+  return `COALESCE(json_extract(s.meta, '$.${key}'), '(untagged)')`;
 }
 
 // Reject anything that isn't a plain SELECT — protects the raw_sql tool from

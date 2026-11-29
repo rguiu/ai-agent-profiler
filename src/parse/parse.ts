@@ -1,6 +1,12 @@
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import * as zlib from "node:zlib";
 import { redactSecrets } from "../capture/redact.js";
+import { computeCost, type ModelPricing } from "../pricing/index.js";
 import { extractWorkingDirectory } from "./env-block.js";
+
+// Re-exported so existing callers/tests that import `computeCost` from the
+// parse module keep working; the implementation now lives in pricing/.
+export { computeCost };
+export type { ModelPricing };
 
 export interface TraceEvent {
   type: string;
@@ -76,17 +82,12 @@ export interface ParsedTrace {
   cacheCreationTokens: number | null;
   outputTokens: number | null;
   stopReason: string | null;
+  /** Cost reported by the provider on the response (USD), if any. */
+  providerCost: number | null;
   toolCalls: ParsedToolCall[];
   toolResults: ParsedToolResult[];
   context: ParsedContext;
   streaming: boolean;
-}
-
-interface ModelPricing {
-  inputPerMTok: number;
-  outputPerMTok: number;
-  cacheInputPerMTok?: number;
-  cacheWritePerMTok?: number;
 }
 
 interface Extract {
@@ -96,6 +97,7 @@ interface Extract {
   cacheCreationTokens: number | null;
   outputTokens: number | null;
   stopReason: string | null;
+  providerCost: number | null;
   toolCalls: ParsedToolCall[];
 }
 
@@ -107,6 +109,7 @@ function emptyExtract(): Extract {
     cacheCreationTokens: null,
     outputTokens: null,
     stopReason: null,
+    providerCost: null,
     toolCalls: [],
   };
 }
@@ -129,6 +132,52 @@ function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+// Cost fields reported by providers on the response. Most providers report
+// tokens only, but some OpenAI-compatible gateways (OpenRouter) and
+// OpenAI-compatible cloud endpoints include a USD total. String values are
+// accepted because several APIs serialise money as a decimal string.
+const COST_KEYS = [
+  "cost",
+  "total_cost",
+  "cost_usd",
+  "total_cost_usd",
+  "usage_usd",
+] as const;
+
+function asCost(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
+}
+
+function readCostFields(record: Record<string, unknown>): number | null {
+  for (const key of COST_KEYS) {
+    const cost = asCost(record[key]);
+    if (cost !== null) return cost;
+  }
+  return null;
+}
+
+/**
+ * Find a provider-reported cost. Checks `usage` first (OpenRouter-style
+ * `usage.cost`) then the record itself (some Ollama/cloud envelopes).
+ * Only inspects response envelopes, never message/tool content, so a number
+ * inside a tool result cannot be mistaken for the request cost.
+ */
+function readProviderCost(record: Record<string, unknown>): number | null {
+  const usage = asRecord(record.usage);
+  if (usage) {
+    const fromUsage = readCostFields(usage);
+    if (fromUsage !== null) return fromUsage;
+  }
+  return readCostFields(record);
+}
+
 function headerValue(
   headers: Record<string, string | string[]> | undefined,
   name: string,
@@ -143,9 +192,19 @@ function decompress(body: Buffer, encoding: string | null): Buffer {
   if (!encoding) return body;
   const enc = encoding.toLowerCase();
   try {
-    if (enc.includes("gzip")) return gunzipSync(body);
-    if (enc.includes("br")) return brotliDecompressSync(body);
-    if (enc.includes("deflate")) return inflateSync(body);
+    if (enc.includes("gzip")) return zlib.gunzipSync(body);
+    if (enc.includes("br")) return zlib.brotliDecompressSync(body);
+    if (enc.includes("deflate")) return zlib.inflateSync(body);
+    if (enc.includes("zstd")) {
+      // zstd landed in node:zlib after Node 20; keep the module loadable on
+      // older runtimes and fall back to the raw bytes there.
+      const zstd = (
+        zlib as typeof zlib & {
+          zstdDecompressSync?: (buffer: Buffer) => Buffer;
+        }
+      ).zstdDecompressSync;
+      if (zstd) return zstd(body);
+    }
   } catch {
     return body;
   }
@@ -320,6 +379,8 @@ function applyAnthropicMessage(
     const creation = asNumber(usage.cache_creation_input_tokens);
     if (creation !== null) acc.cacheCreationTokens = creation;
   }
+  const messageCost = readProviderCost(message);
+  if (messageCost !== null) acc.providerCost = messageCost;
   const stop = asString(message.stop_reason);
   if (stop) acc.stopReason = stop;
   for (const block of asArray(message.content)) {
@@ -374,6 +435,8 @@ function parseAnthropic(objects: unknown[]): Extract {
           const creation = asNumber(usage.cache_creation_input_tokens);
           if (creation !== null) acc.cacheCreationTokens = creation;
         }
+        const deltaCost = readProviderCost(record);
+        if (deltaCost !== null) acc.providerCost = deltaCost;
         break;
       }
       case "content_block_start": {
@@ -452,6 +515,8 @@ function parseBedrock(objects: unknown[]): Extract {
         acc.cachedInputTokens = asNumber(usage.cacheReadInputTokens);
         acc.cacheCreationTokens = asNumber(usage.cacheWriteInputTokens);
       }
+      const recordCost = readProviderCost(record);
+      if (recordCost !== null) acc.providerCost = recordCost;
       continue;
     }
 
@@ -503,6 +568,8 @@ function parseBedrock(objects: unknown[]): Extract {
         acc.cachedInputTokens = asNumber(usage.cacheReadInputTokens);
         acc.cacheCreationTokens = asNumber(usage.cacheWriteInputTokens);
       }
+      const metadataCost = readProviderCost(metadata);
+      if (metadataCost !== null) acc.providerCost = metadataCost;
       continue;
     }
   }
@@ -549,6 +616,8 @@ function parseOpenAI(objects: unknown[]): Extract {
       const promptTotal = asNumber(usage.prompt_tokens);
       if (promptTotal !== null) acc.inputTokens = promptTotal - (cached ?? 0);
     }
+    const recordCost = readProviderCost(record);
+    if (recordCost !== null) acc.providerCost = recordCost;
     for (const choice of asArray(record.choices)) {
       const choiceRecord = asRecord(choice);
       if (!choiceRecord) continue;
@@ -602,11 +671,18 @@ function parseOllama(objects: unknown[]): Extract {
     const model = asString(record.model);
     if (model) acc.model = model;
     const promptEval = asNumber(record.prompt_eval_count);
-    if (promptEval !== null) acc.inputTokens = promptEval;
+    // Ollama's prompt_eval_count is the total prompt; prompt_eval_cached_count
+    // is the cache-read subset. Normalise to fresh input like the other
+    // providers so cost accounting doesn't double-bill cached tokens.
+    const cachedEval = asNumber(record.prompt_eval_cached_count);
+    if (cachedEval !== null) acc.cachedInputTokens = cachedEval;
+    if (promptEval !== null) acc.inputTokens = promptEval - (cachedEval ?? 0);
     const evalCount = asNumber(record.eval_count);
     if (evalCount !== null) acc.outputTokens = evalCount;
     const doneReason = asString(record.done_reason);
     if (doneReason) acc.stopReason = doneReason;
+    const recordCost = readProviderCost(record);
+    if (recordCost !== null) acc.providerCost = recordCost;
     const message = asRecord(record.message);
     if (!message) continue;
     // Ollama emits complete tool calls (arguments as an object, no id/index),
@@ -1230,6 +1306,7 @@ function parseTraceInner(events: TraceEvent[]): ParsedTrace {
     cacheCreationTokens: null,
     outputTokens: null,
     stopReason: null,
+    providerCost: null,
     toolCalls: [],
     toolResults,
     context,
@@ -1291,53 +1368,4 @@ function parseTraceInner(events: TraceEvent[]): ParsedTrace {
     };
   }
   return { ...base, streaming };
-}
-
-export function computeCost(
-  model: string | null,
-  inputTokens: number | null,
-  outputTokens: number | null,
-  pricing: Record<string, ModelPricing>,
-  cachedInputTokens?: number | null,
-  cacheCreationTokens?: number | null,
-): number | null {
-  if (!model) return null;
-  const rates = resolvePricing(model, pricing);
-  if (!rates) return null;
-  // Disjoint token buckets (no overlap): fresh input billed at full rate,
-  // cache reads at the read rate, cache writes at the write rate (1.25x on
-  // Anthropic). inputTokens is the FRESH (non-cached) count for every provider.
-  const fresh = Math.max(0, inputTokens ?? 0);
-  const read = cachedInputTokens ?? 0;
-  const creation = cacheCreationTokens ?? 0;
-  const readRate = rates.cacheInputPerMTok ?? rates.inputPerMTok;
-  const writeRate = rates.cacheWritePerMTok ?? rates.inputPerMTok;
-  return (
-    (fresh / 1_000_000) * rates.inputPerMTok +
-    (read / 1_000_000) * readRate +
-    (creation / 1_000_000) * writeRate +
-    ((outputTokens ?? 0) / 1_000_000) * rates.outputPerMTok
-  );
-}
-
-function normalizeModelKey(model: string): string {
-  const slash = model.lastIndexOf("/");
-  const bare = slash === -1 ? model : model.slice(slash + 1);
-  return bare.toLowerCase();
-}
-
-// Exact match first (preserves existing semantics); otherwise fall back to a
-// normalized comparison that strips any `provider/` prefix and lowercases, so
-// e.g. `deepseek/deepseek-chat` resolves to a `deepseek-chat` pricing entry.
-function resolvePricing(
-  model: string,
-  pricing: Record<string, ModelPricing>,
-): ModelPricing | undefined {
-  const exact = pricing[model];
-  if (exact) return exact;
-  const normalized = normalizeModelKey(model);
-  for (const [key, rates] of Object.entries(pricing)) {
-    if (normalizeModelKey(key) === normalized) return rates;
-  }
-  return undefined;
 }

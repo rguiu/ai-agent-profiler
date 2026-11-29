@@ -70,7 +70,10 @@ export function serve(args?: string[]): void {
   const parseTimer = setInterval(() => {
     if (parsing) return;
     parsing = true;
-    runParse(store, config.pricing, { all: false })
+    runParse(store, config.pricing, {
+      all: false,
+      builtinPricing: config.cost.builtin,
+    })
       .then((summary) => {
         if (summary.parsed > 0) {
           console.log(`parsed ${summary.parsed} request(s)`);

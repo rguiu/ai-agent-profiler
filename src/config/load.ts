@@ -83,6 +83,10 @@ function applyEnvOverrides(config: Config, env: NodeJS.ProcessEnv): Config {
     }
     config.server.port = port;
   }
+  const builtinPricing = env.AAP_COST_BUILTIN;
+  if (builtinPricing !== undefined) {
+    config.cost.builtin = !/^(0|false|no|off)$/i.test(builtinPricing.trim());
+  }
   return config;
 }
 

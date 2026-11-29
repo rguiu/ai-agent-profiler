@@ -1,12 +1,7 @@
-import {
-  readFileSync,
-  readdirSync,
-  existsSync,
-  statSync,
-  rmSync,
-} from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
+import { parseComparisonDimension } from "../compare/dimensions.js";
+import { buildAdvice } from "../advice/index.js";
+import { analyzeSessionHealth } from "../health/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   analyzeIdleGaps,
@@ -42,6 +37,51 @@ export function handleApi(
     return true;
   }
 
+  if (pathname === "/health/sessions") {
+    if (!requireGet(req, res)) return true;
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const limitRaw = intParam(url, "limit");
+    if (limitRaw === false) {
+      writeError(res, 400, "limit must be a non-negative integer");
+      return true;
+    }
+    const limit = Math.min(100, limitRaw ?? 10);
+    const results = store
+      .listSessions()
+      .slice(0, limit)
+      .map((row) => {
+        const detail = store.getSession(row.id);
+        return detail ? analyzeSessionHealth(detail) : null;
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+    writeJson(res, 200, results);
+    return true;
+  }
+
+  if (pathname === "/advice") {
+    if (!requireGet(req, res)) return true;
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const days = intParam(url, "since");
+    const limit = intParam(url, "limit");
+    if (days === false || limit === false) {
+      writeError(res, 400, "since/limit must be non-negative integers");
+      return true;
+    }
+    const since =
+      days && days > 0
+        ? new Date(Date.now() - days * 86_400_000).toISOString()
+        : undefined;
+    writeJson(
+      res,
+      200,
+      buildAdvice(store, {
+        since,
+        limit: limit ? Math.min(100, limit) : 10,
+      }),
+    );
+    return true;
+  }
+
   const toolCallsMatch = pathname.match(/^\/sessions\/([^/]+)\/tool-calls$/);
   if (toolCallsMatch) {
     if (!requireGet(req, res)) return true;
@@ -52,6 +92,24 @@ export function handleApi(
       return true;
     }
     writeJson(res, 200, store.sessionToolCalls(s));
+    return true;
+  }
+
+  const healthMatch = pathname.match(/^\/sessions\/([^/]+)\/health$/);
+  if (healthMatch) {
+    if (!requireGet(req, res)) return true;
+    const id = decodeURIComponent(healthMatch[1] ?? "");
+    const s = store.resolveSessionId(id);
+    if (!s) {
+      writeError(res, 404, `session "${id}" not found`);
+      return true;
+    }
+    const detail = store.getSession(s);
+    if (!detail) {
+      writeError(res, 404, `session "${id}" not found`);
+      return true;
+    }
+    writeJson(res, 200, analyzeSessionHealth(detail));
     return true;
   }
 
@@ -112,6 +170,7 @@ export function handleApi(
       recommendations: recommend(detail, chains),
       regenerations,
       searchReadChains: chains,
+      health: analyzeSessionHealth(detail),
     });
     return true;
   }
@@ -155,6 +214,36 @@ export function handleApi(
 
   if (pathname === "/stats") {
     if (requireGet(req, res)) writeJson(res, 200, store.stats());
+    return true;
+  }
+
+  if (pathname === "/compare") {
+    if (!requireGet(req, res)) return true;
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const byRaw = url.searchParams.get("by") ?? "model";
+    let by: ReturnType<typeof parseComparisonDimension>;
+    try {
+      by = parseComparisonDimension(byRaw);
+    } catch (err) {
+      writeError(res, 400, (err as Error).message);
+      return true;
+    }
+    const days = intParam(url, "since");
+    if (days === false) {
+      writeError(res, 400, "since must be a number of days");
+      return true;
+    }
+    const since =
+      days && days > 0
+        ? new Date(Date.now() - days * 86_400_000).toISOString()
+        : undefined;
+    const project = url.searchParams.get("project") ?? undefined;
+    writeJson(res, 200, {
+      by,
+      since: since ?? null,
+      project: project ?? null,
+      groups: store.groupedComparison(by, { since, project }),
+    });
     return true;
   }
 
@@ -226,30 +315,6 @@ export function handleApi(
   if (pathname === "/tools/errors") {
     if (!requireGet(req, res)) return true;
     writeJson(res, 200, store.toolErrorRates());
-    return true;
-  }
-
-  if (pathname === "/introspections") {
-    if (!requireGet(req, res)) return true;
-    writeJson(res, 200, listIntrospections());
-    return true;
-  }
-
-  const introMatch = pathname.match(/^\/introspections\/([^/]+)$/);
-  if (introMatch) {
-    const id = decodeURIComponent(introMatch[1] ?? "");
-    if (req.method === "DELETE") {
-      deleteIntrospection(id);
-      writeJson(res, 200, { deleted: true });
-      return true;
-    }
-    if (!requireGet(req, res)) return true;
-    const report = readIntrospectionReport(id);
-    if (!report) {
-      writeError(res, 404, `introspection "${id}" not found`);
-      return true;
-    }
-    writeJson(res, 200, report);
     return true;
   }
 
@@ -397,63 +462,4 @@ function writeError(
   message: string,
 ): void {
   writeJson(res, status, { error: message });
-}
-
-function introspectionsDir(): string {
-  return join(homedir(), ".aap", "introspections");
-}
-
-interface IntrospectionEntry {
-  id: string;
-  created: string;
-  hasReport: boolean;
-  report?: unknown;
-}
-
-function listIntrospections(): IntrospectionEntry[] {
-  const dir = introspectionsDir();
-  if (!existsSync(dir)) return [];
-  try {
-    return readdirSync(dir)
-      .filter((name) => {
-        const full = join(dir, name);
-        return statSync(full).isDirectory() && name !== "CLAUDE.md";
-      })
-      .sort()
-      .reverse()
-      .map((name) => {
-        const reportPath = join(dir, name, "report.json");
-        const hasReport = existsSync(reportPath);
-        const created = name.replace(/-/g, ":").replace("T", " ").slice(0, 19);
-        let report: unknown;
-        if (hasReport) {
-          try {
-            report = JSON.parse(readFileSync(reportPath, "utf8"));
-          } catch {
-            /* ignore parse errors */
-          }
-        }
-        return { id: name, created, hasReport, report };
-      });
-  } catch {
-    return [];
-  }
-}
-
-function readIntrospectionReport(id: string): unknown | null {
-  const path = join(introspectionsDir(), id, "report.json");
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-function deleteIntrospection(id: string): void {
-  try {
-    rmSync(join(introspectionsDir(), id), { recursive: true, force: true });
-  } catch {
-    /* may not exist */
-  }
 }

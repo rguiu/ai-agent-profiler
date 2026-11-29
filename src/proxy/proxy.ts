@@ -16,6 +16,7 @@ import type { Store } from "../store/index.js";
 import { handleUi } from "../ui/index.js";
 import type { RequestLogEntry, RequestLogger } from "./log.js";
 import { forwardBedrock } from "./bedrock.js";
+import { isAllowedHost } from "./host.js";
 import {
   clientFromHeaders,
   sessionAliasFromHeaders,
@@ -120,6 +121,13 @@ function handle(
   const queryStart = rawUrl.indexOf("?");
   const pathname = queryStart === -1 ? rawUrl : rawUrl.slice(0, queryStart);
   const search = queryStart === -1 ? "" : rawUrl.slice(queryStart);
+
+  // Reject DNS-rebinding attempts before any route (API, UI, proxy, control)
+  // can read local data. Transparent for localhost / 127.0.0.1 / *.localhost.
+  if (!isAllowedHost(req.headers.host, config.server.host)) {
+    sendError(res, 403, `Host "${req.headers.host ?? ""}" is not allowed`);
+    return;
+  }
 
   if (handleControl(req, res, pathname, registry, state, capture, prevBodies))
     return;

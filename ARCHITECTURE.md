@@ -28,7 +28,7 @@ The **capture core is complete** — the profiler reliably records raw, high-fid
 | cwd / repo       | **Recovered from the system prompt's `<env>` block** (nullable)   | Agents describe their working directory to the model, so the parser can read it back off the hot path and backfill the session. `aap run` sets it directly at launch; COALESCE keeps that value.      |
 | Raw storage      | **Per-session append-only NDJSON + SQLite index**                 | Cheapest possible capture, zero hot-path DB contention, highest fidelity. Index holds metadata + byte offsets.                                                                                        |
 | Structured store | **SQLite via `better-sqlite3`**                                   | Fast, simple, single-file. Plain SQL, no ORM.                                                                                                                                                         |
-| Config           | **TOML/YAML file + env overrides**                                | Human-editable routes + pricing tables (pricing must not be hardcoded). Env overrides ports/secrets.                                                                                                  |
+| Config           | **TOML/YAML file + env overrides**                                | Human-editable routes + pricing tables. Explicit pricing always overrides the bundled estimate catalogue. Env overrides ports/secrets.                                                                |
 | Secrets          | **Redact `authorization` / `x-api-key` before persistence**       | Never store API keys. Redaction on by default.                                                                                                                                                        |
 
 ---
@@ -77,7 +77,7 @@ The **capture core is complete** — the profiler reliably records raw, high-fid
 3. **Passthrough.** The proxy strips `/<session_id>/<provider>` and forwards the remaining path (e.g. `/v1/messages`) upstream over HTTPS, byte-for-byte. The upstream response streams straight back to the agent, unbuffered.
 4. **Tee (async).** In parallel, request bytes and the response stream are teed into an async capture sink (a `PassThrough`) that writes NDJSON to the session's trace file. This never applies backpressure to the client stream.
 5. **Index.** Metadata rows (session, request, response) with file pointers + timing are written to SQLite.
-6. **Parse (off hot path).** A parser reads the raw trace to extract model, token usage (including provider prompt-cache hit tokens), stop reason, tool calls, and context composition (message count, system-prompt and tool-definition tokens), and computes cost from the pricing config, writing results back to SQLite. It runs re-runnably via `aap parse` and automatically on a low-frequency background tick inside `aap serve`, so finished requests become metrics without a manual step — never on the request hot path.
+6. **Parse (off hot path).** A parser reads the raw trace to extract model, token usage (including provider prompt-cache hit tokens), stop reason, tool calls, and context composition (message count, system-prompt and tool-definition tokens). Cost is resolved with a fixed precedence: **provider-reported cost** (`usage.cost` / `top-level cost`), then an explicit `[pricing]` entry, then the bundled estimate catalogue (`[cost] builtin`, on by default). Results are written back to SQLite with a `cost_source` (`provider` / `config` / `builtin` / null). It runs re-runnably via `aap parse` and automatically on a low-frequency background tick inside `aap serve`, so finished requests become metrics without a manual step — never on the request hot path.
 7. **Read & analyse (off hot path).** The read API (`api/`), MCP server, and `/ui` derive everything on demand from the indexed metrics and the raw traces: per-session recommendations, tool-result amplification, context growth, the shell-command breakdown, and a per-request message-stack composition (`GET /requests/:id/messages`).
 
 **Attribution precedence:** explicit path pin (benchmarking, `aap run`) → client-advertised session header (Claude Code, opencode) → the active Bedrock/Ollama pin → a synthetic `unattributed-<client>-<uuid>` session, one bucket per client, split after `[sessions].idleTimeoutMs` of silence. A launcher-less session's `cwd`/`repo` is backfilled during parse from the `<env>` block in the system prompt, so it looks the same as a registered one (`aap sessions`, `/sessions`, exports).
@@ -105,7 +105,8 @@ requests   (id, session_id, provider, method, path, trace_file,
             request_bytes, response_bytes, error)
 metrics    (request_id, format, model, input_tokens, cached_input_tokens,
             output_tokens, stop_reason, streaming, tool_call_count, cost,
-            parsed_at, message_count, system_tokens, tools_defined, tools_tokens)
+            cost_source, parsed_at, message_count, system_tokens,
+            tools_defined, tools_tokens)
 tool_calls (id, request_id, ordinal, name, arguments,
             tool_id, result_bytes, result_tokens)
 ```
@@ -127,6 +128,10 @@ A single TOML/YAML file defines provider routes, upstream URLs, and pricing tabl
 [server]
 port = 8080
 
+[cost]
+# Use the bundled catalogue for models with no explicit [pricing] entry.
+builtin = true
+
 [providers.anthropic]
 upstream = "https://api.anthropic.com"
 
@@ -138,13 +143,18 @@ inputPerMTok  = 3.0
 outputPerMTok = 15.0
 ```
 
-Pricing is never hardcoded in source.
+Cost precedence is provider-reported → explicit `[pricing]` → bundled catalogue.
+The catalogue (`src/pricing/`) is a reviewed data snapshot, not logic; explicit
+entries always win, and `AAP_COST_BUILTIN=0` disables the fallback.
 
 ---
 
 ## Security
 
 - Localhost binding only. No telemetry, no cloud dependency.
+- Host-header allowlist on loopback binds (localhost / 127.0.0.1 / `*.localhost`)
+  blocks DNS-rebinding attacks against the local API; an intentional wildcard
+  bind keeps its existing behaviour.
 - `authorization` and `x-api-key` headers are redacted before any trace is persisted.
 - Config files that may hold secrets are gitignored.
 

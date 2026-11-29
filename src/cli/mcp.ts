@@ -3,6 +3,9 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadConfig } from "../config/index.js";
+import { buildAdvice } from "../advice/index.js";
+import { parseComparisonDimension } from "../compare/dimensions.js";
+import { analyzeSessionHealth } from "../health/index.js";
 import {
   analyzeIdleGaps,
   commandBreakdown,
@@ -333,6 +336,44 @@ function registerTools(server: McpServer, store: Store): void {
   );
 
   server.tool(
+    "session_health",
+    "Deterministic health report for one session: status/score and evidence-linked issues (cache regeneration, low cache hit, request errors, unpriced/missing-model requests, unknown formats, missing usage, tool error loops, context growth, repeated reads). Use this before recommending fixes.",
+    { id: z.string().describe("Session id") },
+    async ({ id }) => {
+      const detail = store.getSession(id);
+      if (!detail)
+        return {
+          content: [{ type: "text", text: `Session "${id}" not found` }],
+        };
+      return jsonResult(analyzeSessionHealth(detail));
+    },
+  );
+
+  server.tool(
+    "get_advice",
+    "Cross-session priorities: aggregate deterministic session-health issues across recent sessions, ranked by severity and prevalence. Use at the start of a review or when deciding what to fix next.",
+    {
+      sinceDays: z
+        .number()
+        .optional()
+        .describe("Only analyse sessions seen in the last N days"),
+      limit: z.number().optional().describe("Max advice items (default 10)"),
+    },
+    async ({ sinceDays, limit }) => {
+      const since =
+        sinceDays && sinceDays > 0
+          ? new Date(Date.now() - sinceDays * 86_400_000).toISOString()
+          : undefined;
+      return jsonResult(
+        buildAdvice(store, {
+          since,
+          limit: limit ? Math.min(100, limit) : 10,
+        }),
+      );
+    },
+  );
+
+  server.tool(
     "compare",
     "Compare two or more sessions side by side (requests, tokens, cost, tool calls, tool result tokens, wall time, recommendation count)",
     { ids: z.array(z.string()).describe("Session ids to compare") },
@@ -343,6 +384,45 @@ function registerTools(server: McpServer, store: Store): void {
           { type: "text", text: JSON.stringify({ summaries, missing }) },
         ],
       };
+    },
+  );
+
+  server.tool(
+    "compare_groups",
+    "Compare aggregate metrics across models, clients/harnesses, providers, projects, or a session tag. Returns sessions, requests, cost, cost/request, tokens, cache hit rate, tool calls, tool-result tokens, errors, latency and models per group. Use `harness` for the `harness` meta tag, `meta.<key>` for any other tag.",
+    {
+      by: z
+        .string()
+        .describe(
+          "model | client | provider | project | harness | kind | meta.<tag>",
+        ),
+      sinceDays: z
+        .number()
+        .optional()
+        .describe("Only include requests from the last N days"),
+      project: z.string().optional().describe("Filter by cwd substring"),
+    },
+    async ({ by: byRaw, sinceDays, project }) => {
+      let by: ReturnType<typeof parseComparisonDimension>;
+      try {
+        by = parseComparisonDimension(byRaw);
+      } catch (err) {
+        return {
+          content: [{ type: "text", text: (err as Error).message }],
+          isError: true,
+        };
+      }
+      const since =
+        sinceDays && sinceDays > 0
+          ? new Date(Date.now() - sinceDays * 86_400_000).toISOString()
+          : undefined;
+      const groups = store.groupedComparison(by, { since, project });
+      return jsonResult({
+        by,
+        since: since ?? null,
+        project: project ?? null,
+        groups,
+      });
     },
   );
 

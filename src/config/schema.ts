@@ -39,12 +39,19 @@ export const searchSchema = z.object({
   batchSize: z.number().int().positive().default(50),
 });
 
+// Cost estimation behaviour. Explicit [pricing] entries always win; this only
+// controls whether the bundled catalogue is used when a model has no entry.
+export const costSchema = z.object({
+  builtin: z.boolean().default(true),
+});
+
 export const configSchema = z.object({
   server: serverSchema.prefault({}),
   sessions: sessionsSchema.prefault({}),
   storage: storageSchema.prefault({}),
   throttle: throttleSchema.prefault({}),
   search: searchSchema.prefault({}),
+  cost: costSchema.prefault({}),
   providers: z
     .record(z.string(), providerSchema)
     .refine((p) => Object.keys(p).length > 0, {

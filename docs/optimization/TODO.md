@@ -177,8 +177,8 @@ to Bedrock, and rewrites responses back to real paths for the client.
 **Bidirectional path normalization:**
 
 ```
-→ To Bedrock:    /Users/raulguiu/code/rmt-portfolio-service → /p/rmt-portfolio-service
-← From Bedrock:  /p/rmt-portfolio-service → /Users/raulguiu/code/rmt-portfolio-service
+→ To Bedrock:    /Users/me/code/rmt-portfolio-service → /p/rmt-portfolio-service
+← From Bedrock:  /p/rmt-portfolio-service → /Users/me/code/rmt-portfolio-service
 ```
 
 Each team member maps their project root to the same canonical prefix:
@@ -187,7 +187,7 @@ Each team member maps their project root to the same canonical prefix:
 # Per-user proxy config
 [normalize]
 paths = [
-  { real = "/Users/raulguiu/code", canonical = "/p" },
+  { real = "/Users/me/code", canonical = "/p" },
   # John: { real = "/home/john/projects", canonical = "/p" },
   # CI:   { real = "/workspace", canonical = "/p" },
 ]
@@ -199,12 +199,12 @@ and the tools would fail. The canonical form must be a valid-looking absolute pa
 
 ### What gets rewritten
 
-| Direction  | What                                                     | Example                                                       |
-| ---------- | -------------------------------------------------------- | ------------------------------------------------------------- |
-| → request  | System blocks (working dir, CLAUDE.md paths)             | `/Users/raulguiu/code/proj` → `/p/proj`                       |
-| → request  | Tool results (file contents, command outputs with paths) | same                                                          |
-| ← response | Tool calls (Read/Edit file_path arguments)               | `/p/proj/src/foo.ts` → `/Users/raulguiu/code/proj/src/foo.ts` |
-| ← response | Text content (file references in explanations)           | same                                                          |
+| Direction  | What                                                     | Example                                                 |
+| ---------- | -------------------------------------------------------- | ------------------------------------------------------- |
+| → request  | System blocks (working dir, CLAUDE.md paths)             | `/Users/me/code/proj` → `/p/proj`                       |
+| → request  | Tool results (file contents, command outputs with paths) | same                                                    |
+| ← response | Tool calls (Read/Edit file_path arguments)               | `/p/proj/src/foo.ts` → `/Users/me/code/proj/src/foo.ts` |
+| ← response | Text content (file references in explanations)           | same                                                    |
 
 ### What stays user-specific
 

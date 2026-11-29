@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { ensureClaudeMd, introspectionsDir } from "./intro.js";
 
 function defaultExamplePath(): string {
   const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -80,7 +79,7 @@ function seedConfig(
     structuredClone(example) as Record<string, unknown>,
     { storage: { dir: dataDir } },
   );
-  writeFileSync(dest, stringifyToml(seeded));
+  writeFileSync(dest, stringifyToml(seeded), { mode: 0o600 });
 }
 
 function logAdded(missing: string[][]): void {
@@ -108,12 +107,8 @@ export function install(opts?: {
   const dataDir = opts?.dataDir ?? join(aapHome, "data");
   const examplePath = opts?.examplePath ?? defaultExamplePath();
 
-  mkdirSync(aapHome, { recursive: true });
-  mkdirSync(dataDir, { recursive: true });
-
-  const introDir = introspectionsDir(home);
-  ensureClaudeMd(introDir);
-  console.log(`created ${introDir}/CLAUDE.md`);
+  mkdirSync(aapHome, { recursive: true, mode: 0o700 });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
   const exampleRaw = readFileSync(examplePath, "utf8");
   let example: Record<string, unknown>;
@@ -167,7 +162,7 @@ export function install(opts?: {
   let result = existingRaw;
   if (!result.endsWith("\n")) result += "\n";
   result += append;
-  writeFileSync(configDest, result);
+  writeFileSync(configDest, result, { mode: 0o600 });
 
   logAdded(missing);
   console.log(`merged ${missing.length} new field(s) into ${configDest}`);

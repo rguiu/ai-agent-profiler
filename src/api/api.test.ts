@@ -97,6 +97,7 @@ async function startStack(): Promise<{
     pricing: {},
     throttle: { maxConcurrent: 8, maxQueued: 64, timeoutMs: 180000 },
     search: { enabled: false, intervalMs: 5000, batchSize: 50 },
+    cost: { builtin: true },
   };
   const server = createProxyServer(
     config,
@@ -138,6 +139,67 @@ describe("read API", () => {
     expect(sessions[0]?.output_tokens).toBe(50);
     expect(sessions[0]?.tool_calls).toBe(1);
     expect(sessions[0]?.cost).toBeCloseTo(0.00105);
+  });
+
+  it("compares groups by model", async () => {
+    const { port } = await startStack();
+    const res = await fetch(`http://127.0.0.1:${port}/compare?by=model`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      by: string;
+      groups: Array<{ label: string; requests: number; cost: number }>;
+    };
+    expect(body.by).toBe("model");
+    expect(body.groups).toHaveLength(1);
+    expect(body.groups[0]?.label).toBe("claude-3-5-sonnet-20241022");
+    expect(body.groups[0]?.requests).toBe(1);
+    expect(body.groups[0]?.cost).toBeCloseTo(0.00105);
+  });
+
+  it("rejects an invalid comparison dimension", async () => {
+    const { port } = await startStack();
+    const res = await fetch(`http://127.0.0.1:${port}/compare?by=nope`);
+    expect(res.status).toBe(400);
+  });
+
+  it("returns cross-session advice", async () => {
+    const { port } = await startStack();
+    const res = await fetch(`http://127.0.0.1:${port}/advice?limit=5`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      analyzed: number;
+      items: unknown[];
+    };
+    expect(body.analyzed).toBe(1);
+    expect(Array.isArray(body.items)).toBe(true);
+  });
+
+  it("returns recent session health list", async () => {
+    const { port } = await startStack();
+    const res = await fetch(`http://127.0.0.1:${port}/health/sessions?limit=5`);
+    expect(res.status).toBe(200);
+    const rows = (await res.json()) as Array<{
+      sessionId: string;
+      status: string;
+      issues: unknown[];
+    }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.sessionId).toBe("s1");
+    expect(["healthy", "warning", "critical"]).toContain(rows[0]?.status);
+  });
+
+  it("returns session health", async () => {
+    const { port } = await startStack();
+    const res = await fetch(`http://127.0.0.1:${port}/sessions/s1/health`);
+    expect(res.status).toBe(200);
+    const health = (await res.json()) as {
+      status: string;
+      score: number;
+      issues: unknown[];
+    };
+    expect(["healthy", "warning", "critical"]).toContain(health.status);
+    expect(health.score).toBeGreaterThanOrEqual(0);
+    expect(Array.isArray(health.issues)).toBe(true);
   });
 
   it("returns session detail with its requests", async () => {
