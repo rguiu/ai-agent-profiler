@@ -209,6 +209,29 @@ export function isRouted(
   return hits.some((value) => value.includes(needle));
 }
 
+/**
+ * Whether every leaf in `patch` is already present in `config`.
+ *
+ * `isRouted` only asks whether *any* URL points at the proxy, so a config routed
+ * for one provider looks routed after the user adds another. Routing must be
+ * idempotent without ignoring a provider that was configured later, so compare
+ * against the patch itself.
+ */
+export function configHasPatch(config: unknown, patch: unknown): boolean {
+  if (isRecord(patch)) {
+    if (!isRecord(config)) return false;
+    return Object.entries(patch).every(
+      ([key, value]) => key in config && configHasPatch(config[key], value),
+    );
+  }
+  if (Array.isArray(patch)) {
+    return (
+      Array.isArray(config) && JSON.stringify(config) === JSON.stringify(patch)
+    );
+  }
+  return config === patch;
+}
+
 function collectStrings(value: unknown, out: string[], depth = 0): void {
   if (depth > 8) return;
   if (typeof value === "string") {

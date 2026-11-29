@@ -13,6 +13,7 @@ import {
   CLIENT_IDS,
   clientConfigPath,
   clientPatch,
+  configHasPatch,
   isRouted,
   mergeConfig,
   type ClientId,
@@ -104,10 +105,13 @@ export async function route(args: string[]): Promise<void> {
       );
       continue;
     }
-    const routed = existing !== null && isRouted(client, existing, origin);
+    // A provider added to config after the first `aap route` is missing from the
+    // agent's file even though another provider already points at the proxy.
+    // Compare the whole patch so the new entry gets written instead of skipped.
+    const routed = existing !== null && configHasPatch(existing, patch);
 
     console.log(`\n${label(client)}  ${displayPath(path)}`);
-    console.log(`  state:  ${stateLabel(existing, routed, origin)}`);
+    console.log(`  state:  ${stateLabel(client, existing, routed, origin)}`);
     console.log(`  patch:  ${JSON.stringify(patch)}`);
 
     if (!opts.write) continue;
@@ -424,12 +428,16 @@ function readJson(path: string): Record<string, unknown> | null | "broken" {
 }
 
 function stateLabel(
+  client: ClientId,
   existing: Record<string, unknown> | null,
   routed: boolean,
   origin: string,
 ): string {
   if (existing === null) return "no config file yet (it will be created)";
   if (routed) return "routed";
+  if (pointsElsewhere(existing) && isRouted(client, existing, origin)) {
+    return "partially routed — a configured provider is missing (will be added)";
+  }
   if (pointsElsewhere(existing)) return "routes somewhere else — not routed";
   return `not routed (proxy is ${origin})`;
 }
