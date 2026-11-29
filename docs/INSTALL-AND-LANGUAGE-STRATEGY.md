@@ -401,3 +401,44 @@ So the honest answer: **Go would make the tool easier and more predictable to sh
 run. It would not make the AI profiling materially smarter or the model calls faster.**
 If the npm install can be fixed with a lazy store and `node:sqlite`, that captures most
 of the reliability win for a fraction of the cost.
+
+---
+
+## 14. Decision and release status (2026-11-29)
+
+**Decision: publish on npm first; no Go migration now.**
+
+Preflight completed locally:
+
+- `npm view ai-agent-profiler` → 404, so the name is still available.
+- `npm run typecheck`, `npm run lint`, `npm test` (544 tests / 47 files), `npm run build` — green.
+- `npm publish --dry-run` — green; tarball is **184 kB / 180 files / 679 kB unpacked**.
+- Installed the packed tarball into a clean temp prefix:
+  - `aap --version` → `0.1.0`
+  - `aap help` works
+  - `aap install` creates `~/.aap/config.toml` and `~/.aap/data/`
+  - `aap doctor` reports the index and permissions correctly
+- `aap doctor` now shows the new data dir as mode `700`; config is `600`.
+
+Still blocking the actual publish:
+
+- **No npm authentication on this machine** (`npm whoami` → `ENEEDAUTH`).
+
+Exact publish command:
+
+```bash
+cd /path/to/ai-agent-profiler
+npm login
+npm publish --access public
+```
+
+Verify immediately:
+
+```bash
+npm view ai-agent-profiler version
+npx ai-agent-profiler@0.1.0 --version
+```
+
+Then update #41 and flip the README install section to npm-first. Node 26 was not
+tested locally (Docker daemon unavailable); `better-sqlite3@12.11.1` declares support
+for Node 20–26, so verify it in a clean Node 26 environment before closing #41.
