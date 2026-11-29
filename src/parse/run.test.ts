@@ -31,7 +31,11 @@ const ANTHROPIC_SSE = [
   ``,
 ].join("\n");
 
-function writeTrace(dir: string, name = "trace.ndjson"): string {
+function writeTrace(
+  dir: string,
+  name = "trace.ndjson",
+  sseBody = ANTHROPIC_SSE,
+): string {
   const events = [
     { type: "request", headers: {} },
     {
@@ -41,7 +45,7 @@ function writeTrace(dir: string, name = "trace.ndjson"): string {
     },
     {
       type: "response_body",
-      data: Buffer.from(ANTHROPIC_SSE).toString("base64"),
+      data: Buffer.from(sseBody).toString("base64"),
     },
     { type: "end" },
   ];
@@ -84,6 +88,7 @@ interface MetricRecord {
   streaming: number;
   tool_call_count: number;
   cost: number;
+  cost_source: string;
 }
 
 describe("runParse", () => {
@@ -138,8 +143,130 @@ describe("runParse", () => {
     expect(metric.streaming).toBe(1);
     expect(metric.tool_call_count).toBe(1);
     expect(metric.cost).toBeCloseTo(10e-6 * 3 + 25e-6 * 15);
+    expect(metric.cost_source).toBe("config");
     expect(tools.map((t) => t.name)).toEqual(["get_weather"]);
     expect(tools[0]?.arguments).toBe('{"city":"Paris"}');
+  });
+
+  it("prefers a provider-reported cost over local pricing", async () => {
+    const dir = tmpDir();
+    const store = openStore(dir);
+    const body = [
+      `data: ${JSON.stringify({ type: "message_start", message: { model: "claude-sonnet-4-20250514", usage: { input_tokens: 10, output_tokens: 1 } } })}`,
+      ``,
+      `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 25, cost: 0.75 } })}`,
+      ``,
+    ].join("\n");
+    const traceFile = writeTrace(dir, "provider-cost.ndjson", body);
+    insertRequest(store, "req-cost", traceFile);
+
+    await runParse(
+      store,
+      { "claude-sonnet-4-20250514": { inputPerMTok: 3, outputPerMTok: 15 } },
+      { all: false },
+    );
+    store.close();
+
+    const db = new Database(join(dir, "aap.sqlite"));
+    const metric = db
+      .prepare("SELECT cost, cost_source FROM metrics WHERE request_id = ?")
+      .get("req-cost") as { cost: number; cost_source: string };
+    db.close();
+    expect(metric.cost).toBeCloseTo(0.75);
+    expect(metric.cost_source).toBe("provider");
+  });
+
+  it("uses the bundled catalogue when the model has no pricing entry", async () => {
+    const dir = tmpDir();
+    const store = openStore(dir);
+    insertRequest(store, "req-builtin", writeTrace(dir, "builtin.ndjson"));
+
+    await runParse(store, {}, { all: false });
+    store.close();
+
+    const db = new Database(join(dir, "aap.sqlite"));
+    const metric = db
+      .prepare("SELECT cost, cost_source FROM metrics WHERE request_id = ?")
+      .get("req-builtin") as { cost: number; cost_source: string };
+    db.close();
+    // claude-3-5-sonnet: 10 fresh input @ $3/M + 25 output @ $15/M
+    expect(metric.cost).toBeCloseTo((10 * 3 + 25 * 15) / 1_000_000);
+    expect(metric.cost_source).toBe("builtin");
+  });
+
+  it("leaves cost null when the bundled catalogue is disabled", async () => {
+    const dir = tmpDir();
+    const store = openStore(dir);
+    insertRequest(store, "req-null", writeTrace(dir, "null.ndjson"));
+
+    await runParse(store, {}, { all: false, builtinPricing: false });
+    store.close();
+
+    const db = new Database(join(dir, "aap.sqlite"));
+    const metric = db
+      .prepare("SELECT cost, cost_source FROM metrics WHERE request_id = ?")
+      .get("req-null") as { cost: number | null; cost_source: string | null };
+    db.close();
+    expect(metric.cost).toBeNull();
+    expect(metric.cost_source).toBeNull();
+  });
+
+  it("derives a session title from the first user prompt", async () => {
+    const dir = tmpDir();
+    const store = openStore(dir);
+    const requestBody = Buffer.from(
+      JSON.stringify({
+        model: "deepseek-chat",
+        messages: [
+          { role: "system", content: "You are a coding agent." },
+          { role: "user", content: "Fix the login bug in auth.py" },
+        ],
+      }),
+    ).toString("base64");
+    const responseBody = Buffer.from(
+      JSON.stringify({
+        id: "x",
+        object: "chat.completion",
+        model: "deepseek-chat",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "ok" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+      }),
+    ).toString("base64");
+    const file = join(dir, "title.ndjson");
+    writeFileSync(
+      file,
+      [
+        { type: "request", headers: {} },
+        { type: "request_body", data: requestBody },
+        {
+          type: "response",
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+        { type: "response_body", data: responseBody },
+        { type: "end" },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n") + "\n",
+    );
+    insertRequest(store, "req-title", file);
+    store.upsertSession({
+      id: "sess-1",
+      client: "opencode",
+      startedAt: "t0",
+    });
+
+    await runParse(store, {}, { all: false });
+    const row = store.getSessionRow("sess-1");
+    store.close();
+
+    expect(row?.title).toBe("Fix the login bug in auth.py");
   });
 
   it("is idempotent and skips already-parsed requests", async () => {

@@ -48,3 +48,8 @@ npm-debug.log*
 
 # Local dev handoff notes
 HANDOFF.md
+
+# Local planning notes (kept on disk, not part of the public repo)
+docs/UPDATES-AND-OPPORTUNITIES.md
+docs/IMPROVEMENT-PLAN.md
+docs/FEEDBACK-AND-NEXT-STEPS.md

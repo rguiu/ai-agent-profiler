@@ -13,7 +13,10 @@ export async function parse(args: string[]): Promise<void> {
   const config = loadConfig();
   const store = openStore(config.storage.dir);
   try {
-    const summary = await runParse(store, config.pricing, { all });
+    const summary = await runParse(store, config.pricing, {
+      all,
+      builtinPricing: config.cost.builtin,
+    });
     console.log(
       `parsed ${summary.parsed}, failed ${summary.failed} (of ${summary.total} request${summary.total === 1 ? "" : "s"})`,
     );

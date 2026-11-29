@@ -66,7 +66,7 @@ const SECRET_VALUE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
 ];
 
 const SECRET_KEY_ASSIGNMENT_RE =
-  /(?:export\s+)?(?:[A-Za-z_]\w*)\s*=\s*(?:"[^"]{8,}"|'[^']{8,}'|[^\s"']{8,})(?=\s|$|;)/g;
+  /(?:export\s+)?(?:[A-Za-z_][\w-]*)\s*=\s*(?:"[^"]{8,}"|'[^']{8,}'|[^\s"']{8,})(?=\s|$|;)/g;
 
 const SECRET_KEY_NAMES: ReadonlySet<string> = new Set([
   "token",
@@ -111,6 +111,21 @@ const SECRET_KEY_NAMES: ReadonlySet<string> = new Set([
   "NPM_TOKEN",
 ]);
 
+// Case- and separator-insensitive lookup. Key names in real shell scripts
+// appear as OPENAI_API_KEY, openai_api_key, OpenAI-Api-Key, …; normalising both
+// sides catches all of them while still leaving MY_KEY / MONKEY= alone.
+function normalizeSecretKeyName(name: string): string {
+  return name
+    .replace(/^export\s+/i, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]/g, "");
+}
+
+const SECRET_KEY_NAME_LOOKUP: ReadonlySet<string> = new Set(
+  [...SECRET_KEY_NAMES].map(normalizeSecretKeyName),
+);
+
 export function redactSecrets(text: string): string {
   if (!text || text.length === 0) return text;
 
@@ -125,8 +140,7 @@ export function redactSecrets(text: string): string {
       .slice(0, eqIdx)
       .replace(/^export\s+/, "")
       .trim();
-    const normalized = keyPart.toLowerCase().replace(/[_-]/g, "");
-    if (SECRET_KEY_NAMES.has(keyPart) || SECRET_KEY_NAMES.has(normalized)) {
+    if (SECRET_KEY_NAME_LOOKUP.has(normalizeSecretKeyName(keyPart))) {
       return `${match.slice(0, eqIdx + 1)}${REDACTED}`;
     }
     return match;

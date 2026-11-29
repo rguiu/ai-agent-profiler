@@ -1,47 +1,67 @@
 #!/usr/bin/env node
+import { createRequire } from "node:module";
 import { ConfigError, loadConfig } from "../config/index.js";
+import { advise } from "./advise.js";
 import { analyzeClaude } from "./analyze-claude.js";
 import { checkRegressions } from "./check.js";
 import { commands } from "./commands.js";
 import { compareSessions } from "./compare.js";
+import { doctor } from "./doctor.js";
 import { exportSession } from "./export.js";
+import { health } from "./health.js";
 import { hook } from "./hook.js";
 import { idleGaps } from "./idle-gaps.js";
 import { importTranscripts } from "./import-cmd.js";
 import { index } from "./index-cmd.js";
 import { install } from "./install.js";
-import { intro } from "./intro.js";
 import { mcp } from "./mcp.js";
 import { parse } from "./parse.js";
+import { pricing } from "./pricing.js";
 import { route } from "./route.js";
 import { run } from "./run.js";
 import { searchCli } from "./search.js";
 import { serve } from "./serve.js";
 import { sessions } from "./sessions.js";
 import { tag } from "./tag.js";
+import { usage } from "./usage.js";
+
+const require = createRequire(import.meta.url);
+
+function printVersion(): void {
+  try {
+    const pkg = require("../../package.json") as { version?: string };
+    console.log(pkg.version ?? "unknown");
+  } catch {
+    console.log("unknown");
+  }
+}
 
 function printHelp(): void {
   console.log(`aap — AI Agent Profiler
 
 Usage:
   aap install          Set up ~/.aap/config.toml from the example config
+  aap doctor           Check config, storage, port, agent and parse health
   aap serve            Start the profiler proxy
   aap route [--write]  Point agents at the proxy via their own config (no wrapper)
   aap run <agent>      Launch an agent through the profiler
   aap parse [--all]    Derive metrics from captured traces
+  aap pricing          Inspect the cost model (list | check | suggest)
+  aap usage [--days N] Daily/model spend summary (ccusage-style)
   aap index [--all]    Build the full-text search index from captured traces
   aap import           Import agent-native transcripts (Claude Code, opencode) into search
   aap search <query>   Search indexed history (prompts, responses, tools, errors)
   aap sessions         List captured sessions (rm <id> to delete)
+  aap health [id]      Session health and issue detection (cache, errors, harness)
+  aap advise           Cross-session priorities (what to fix first)
   aap commands         Break down shell commands by token cost
   aap tag <id> k=v     Tag a session with metadata (e.g. verify=pass)
   aap export <id>      Export a session report (Markdown; --json for JSON)
-  aap compare <ids...> Compare sessions side by side (--json for JSON)
+  aap compare <ids...> Compare sessions, or --by model|client|harness|project
   aap check --baseline <tag> --current <tag>  Check regression thresholds (exit 0/1)
   aap analyze-claude <id>  Inspect a Claude Code transcript (read-only; savings)
   aap hook install     Install tool-output filtering wrappers
   aap idle-gaps [--json] Bucket request idle gaps to assess cache TTL upgrade viability
-  aap intro <agent>    Introspect captured sessions through an agent with MCP tools
   aap mcp              Start an MCP server for agent introspection
   aap config           Print the resolved configuration
   aap help             Show this help
@@ -63,6 +83,12 @@ async function main(argv: string[]): Promise<void> {
     case "parse":
       await parse(argv.slice(1));
       return;
+    case "pricing":
+      pricing(argv.slice(1));
+      return;
+    case "usage":
+      usage(argv.slice(1));
+      return;
     case "index":
       await index(argv.slice(1));
       return;
@@ -74,6 +100,12 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "sessions":
       sessions(argv.slice(1));
+      return;
+    case "health":
+      health(argv.slice(1));
+      return;
+    case "advise":
+      advise(argv.slice(1));
       return;
     case "commands":
       commands(argv.slice(1));
@@ -96,14 +128,14 @@ async function main(argv: string[]): Promise<void> {
     case "install":
       install();
       return;
+    case "doctor":
+      await doctor(argv.slice(1));
+      return;
     case "hook":
       hook(argv.slice(1));
       return;
     case "idle-gaps":
       idleGaps(argv.slice(1));
-      return;
-    case "intro":
-      await intro(argv.slice(1));
       return;
     case "mcp":
       await mcp();
@@ -116,6 +148,11 @@ async function main(argv: string[]): Promise<void> {
     case "--help":
     case "-h":
       printHelp();
+      return;
+    case "--version":
+    case "-v":
+    case "version":
+      printVersion();
       return;
     default:
       console.error(`Unknown command: ${command}`);

@@ -77,6 +77,14 @@ upstream = "http://127.0.0.1:11434"
 # [providers.ollama-cloud]
 # upstream = "https://ollama.com"
 
+# Cost estimation. Providers rarely return a dollar cost; the profiler computes
+# one from the rates below. When a model has no [pricing] entry, the bundled
+# catalogue (Claude, DeepSeek, common OpenAI models) is used as a fallback.
+# Cost precedence: provider-reported cost > [pricing] entry > bundled catalogue.
+# Set AAP_COST_BUILTIN=0 (or builtin = false) to disable the fallback.
+[cost]
+builtin = true
+
 # Pricing tables (never hardcoded in source). Keyed by model name; rates are
 # per million tokens. Used by `aap parse` to estimate cost. Check current prices.
 # cacheInputPerMTok is optional — if set, cache READS are charged at this rate
