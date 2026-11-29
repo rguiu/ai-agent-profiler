@@ -402,4 +402,37 @@ describe("Store", () => {
       { name: "read", count: 2, result_tokens: 0, error_count: 0 },
     ]);
   });
+
+  it("returns parse targets oldest first so first-prompt titles are correct", () => {
+    const dir = tmpDir();
+    const store = openStore(dir);
+    for (const [id, started] of [
+      ["newer", "2026-01-02T00:00:00Z"],
+      ["older", "2026-01-01T00:00:00Z"],
+    ] as const) {
+      store.insertRequest({
+        id,
+        sessionId: "s1",
+        provider: "deepseek",
+        method: "POST",
+        path: "/x",
+        traceFile: `/t-${id}`,
+        startedAt: started,
+      });
+      store.finishRequest(id, {
+        status: 200,
+        latencyMs: 1,
+        requestBytes: 1,
+        responseBytes: 1,
+        endedAt: started,
+        error: null,
+      });
+    }
+    const all = store.requestsToParse(true).map((t) => t.id);
+    const pending = store.requestsToParse(false).map((t) => t.id);
+    store.close();
+
+    expect(all).toEqual(["older", "newer"]);
+    expect(pending).toEqual(["older", "newer"]);
+  });
 });

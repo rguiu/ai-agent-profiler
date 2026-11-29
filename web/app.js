@@ -28,7 +28,8 @@ const numCompact = (n) => {
   if (v >= 1e3) return (v / 1e3).toFixed(0) + "K";
   return String(Math.round(v));
 };
-const cost = (c) => (c ? `$${Number(c).toFixed(4)}` : "$0");
+const cost = (c) =>
+  c === null || c === undefined ? "—" : `$${Number(c).toFixed(4)}`;
 const COST_SOURCE_LABEL = {
   provider: "provider-reported",
   config: "estimated (config)",
@@ -1216,7 +1217,7 @@ function healthHtml(health) {
     .join("");
   const more =
     issues.length > shown.length
-      ? `<p class="muted">+${issues.length - shown.length} more issue(s) — run <code>aap health ${shortId(health.sessionId)}</code> for the full list.</p>`
+      ? `<p class="muted">+${issues.length - shown.length} more issue(s) — run <code>aap health ${esc(health.sessionId)}</code> for the full list.</p>`
       : "";
 
   return `<section class="health-panel health-${esc(status)}">

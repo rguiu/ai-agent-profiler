@@ -105,12 +105,23 @@ export function usage(args: string[]): void {
       }
     }
 
-    const unpriced = models
-      .filter((m) => m.label === "(unknown)")
-      .reduce((a, m) => a + m.requests, 0);
-    if (unpriced > 0) {
+    const costStatus = store.modelCostStatus({ since });
+    const unpricedKnown = costStatus.filter(
+      (m) => m.model !== "(unknown)" && m.unpriced > 0,
+    );
+    const unpricedUnknown = costStatus.filter(
+      (m) => m.model === "(unknown)" && m.unpriced > 0,
+    );
+    if (unpricedKnown.length > 0) {
+      const count = unpricedKnown.reduce((a, m) => a + m.unpriced, 0);
       console.log(
-        `\n  ${unpriced} request(s) have no model/pricing — run \`aap pricing check\` and \`aap health\`.`,
+        `\n  ${count} request(s) on ${unpricedKnown.length} known model(s) have no cost estimate — run \`aap pricing check\`.`,
+      );
+    }
+    if (unpricedUnknown.length > 0) {
+      const count = unpricedUnknown.reduce((a, m) => a + m.unpriced, 0);
+      console.log(
+        `\n  ${count} request(s) have no model id and cannot be priced — run \`aap health\` to find the affected sessions.`,
       );
     }
   } finally {

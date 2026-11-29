@@ -144,16 +144,32 @@ export async function runParse(
  * First real user prompt, collapsed to a single line and truncated. Used only
  * when a session has no agent-generated title. `summarizeMessages` already
  * extracts the human-readable text from Anthropic/OpenAI content blocks.
+ *
+ * User messages often start with a harness-injected `<system-reminder>` (plan
+ * mode, todo lists) or `<env>` block; those are not what the user asked for.
+ * Very short/boilerplate prompts ("hello", "continue") make useless titles, so
+ * fall through to the next meaningful user message.
  */
+const BOILERPLATE_PROMPT =
+  /^(hi|hello|hey|yo|test|testing|ok|okay|yes|no|continue|go|thanks|thank you|ping)$/i;
+
+function cleanPromptText(preview: string): string {
+  return preview
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, " ")
+    .replace(/<env>[\s\S]*?<\/env>/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function firstUserPreview(events: TraceEvent[]): string | null {
   const stack = summarizeMessages(events);
-  const message = stack.messages.find(
-    (m) => m.role === "user" && m.preview.trim().length > 0,
-  );
-  if (!message) return null;
-  const text = message.preview.replace(/\s+/g, " ").trim();
-  if (!text) return null;
-  return text.length > 100 ? `${text.slice(0, 97)}…` : text;
+  for (const message of stack.messages) {
+    if (message.role !== "user") continue;
+    const text = cleanPromptText(message.preview);
+    if (text.length < 8 || BOILERPLATE_PROMPT.test(text)) continue;
+    return text.length > 100 ? `${text.slice(0, 97)}…` : text;
+  }
+  return null;
 }
 
 /** Record cwd/repo for a session that arrived without one. No-op when the

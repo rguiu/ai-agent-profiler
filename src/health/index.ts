@@ -51,6 +51,18 @@ function tokensPresent(r: SessionRequest): boolean {
   );
 }
 
+/** Map issue severities and the penalty score to the user-facing status.
+ * A near-zero score is critical even when no single issue is an `error`,
+ * otherwise the UI would show a yellow badge on a dying session. */
+export function healthStatus(
+  hasError: boolean,
+  hasWarn: boolean,
+  score: number,
+): SessionHealth["status"] {
+  if (hasError || score < 40) return "critical";
+  return hasWarn ? "warning" : "healthy";
+}
+
 function recSeverity(rec: Recommendation): HealthSeverity {
   // The recommendation engine uses "high" for optimisation opportunities
   // (amplification, regenerations). Those are warnings, not a broken session.
@@ -114,7 +126,11 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
   const noModel = requests.filter(
     (r) => isSuccess(r) && tokensPresent(r) && !r.model,
   );
-  const unpriced = requests.filter((r) => r.cost === null && tokensPresent(r));
+  // Known-model requests that still have no cost; model-less ones are reported
+  // separately above and cannot be fixed by a pricing entry.
+  const unpriced = requests.filter(
+    (r) => r.model && r.cost === null && tokensPresent(r),
+  );
   if (noModel.length > 0) {
     add({
       id: "missing_model",
@@ -123,7 +139,8 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
       detail: `The response used tokens but the parser could not recover a model. Often an unsupported content-encoding, an empty/aborted body, or a non-inference endpoint. Cost cannot be estimated for these.`,
       requestIds: sampleIds(noModel),
     });
-  } else if (unpriced.length > 0) {
+  }
+  if (unpriced.length > 0) {
     add({
       id: "unpriced_requests",
       severity: "warn",
@@ -250,11 +267,6 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
   // ── Status / score ──────────────────────────────────────────────────────
   const hasError = issues.some((i) => i.severity === "error");
   const hasWarn = issues.some((i) => i.severity === "warn");
-  const status: SessionHealth["status"] = hasError
-    ? "critical"
-    : hasWarn
-      ? "warning"
-      : "healthy";
   const penalty = [...new Set(issues.map((issue) => issue.id))].reduce(
     (a, id) => {
       const issue = issues.find((i) => i.id === id)!;
@@ -265,11 +277,12 @@ export function analyzeSessionHealth(detail: SessionDetail): SessionHealth {
     },
     0,
   );
+  const score = Math.max(0, 100 - penalty);
 
   return {
     sessionId: detail.session.id,
-    status,
-    score: Math.max(0, 100 - penalty),
+    status: healthStatus(hasError, hasWarn, score),
+    score,
     requests: requests.length,
     cacheHitRate,
     unpriced: unpriced.length,

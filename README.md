@@ -177,6 +177,10 @@ aap pricing suggest <model>       # what a model resolves to
 
 If usage is genuinely absent, tokens/cost stay `null` — never silently `$0`.
 
+Bundled rates are deliberately conservative: they use list/peak rates, so an
+estimate may be slightly high rather than understate spend. Add a `[pricing]`
+entry for exact billing.
+
 ## Comparing models and harnesses
 
 Tags make experiments comparable:

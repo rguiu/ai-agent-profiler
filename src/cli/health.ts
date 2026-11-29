@@ -3,7 +3,10 @@ import { analyzeSessionHealth } from "../health/index.js";
 import { openStore } from "../store/index.js";
 
 function shortId(id: string): string {
-  return id.length <= 18 ? id : `${id.slice(0, 8)}…${id.slice(-6)}`;
+  // Keep a leading prefix only: it stays a valid argument for
+  // `aap health <id>` (resolveSessionId does prefix matching), unlike the
+  // old head…tail form which could never be pasted back.
+  return id.length <= 20 ? id : id.slice(0, 16);
 }
 
 function printHealth(health: ReturnType<typeof analyzeSessionHealth>): void {

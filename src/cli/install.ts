@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,6 +115,9 @@ export function install(opts?: {
 
   mkdirSync(aapHome, { recursive: true, mode: 0o700 });
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  // mode on mkdir only applies at creation; repair dirs from older installs.
+  chmodSync(aapHome, 0o700);
+  chmodSync(dataDir, 0o700);
 
   const exampleRaw = readFileSync(examplePath, "utf8");
   let example: Record<string, unknown>;
@@ -121,9 +130,14 @@ export function install(opts?: {
 
   if (!existsSync(configDest)) {
     seedConfig(configDest, example, dataDir);
+    chmodSync(configDest, 0o600);
     console.log(`created ${configDest}`);
     return;
   }
+
+  // The config may hold API keys; repair the mode on configs seeded by older
+  // versions (writeFileSync's mode is also creation-only).
+  chmodSync(configDest, 0o600);
 
   const existingRaw = readFileSync(configDest, "utf8");
   let existing: Record<string, unknown>;
