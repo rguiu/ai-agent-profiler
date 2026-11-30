@@ -5,7 +5,7 @@ normally, and get raw traces, token/cost accounting, session health, and concret
 without sending prompts or keys anywhere.
 
 It is a **performance profiler**, not an observability platform, not a gateway. See
-[`VISION.md`](VISION.md).
+[`VISION.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/VISION.md).
 
 **Live demo:** <https://rguiu.github.io/ai-agent-profiler/> — sample sessions, no install.
 
@@ -40,15 +40,15 @@ aap doctor             # install/config/agent diagnostics
 
 Screenshots use a sanitized demo dataset (generic paths, fake session ids).
 
-![Dashboard](docs/dashboard.png)
+![Dashboard](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/dashboard.png)
 
 _Dashboard: spend, cache, top fixes, recent session health and cache idle gaps._
 
-![Sessions](docs/sessions.png)
+![Sessions](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/sessions.png)
 
 _Sessions: titles derived from the first prompt, compact timestamps, cost and cache._
 
-![Session detail](docs/dashboard_session.png)
+![Session detail](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/dashboard_session.png)
 
 _Session detail: health issues with request evidence, cost, request timeline and detail._
 
@@ -124,7 +124,7 @@ aap import                # import Claude Code / opencode / Codex / Gemini trans
 
 `aap route` edits the agents' existing config files and `aap route --undo` restores them.
 `aap run` remains useful for pinned session ids, `--meta` tags, keep-alive and
-non-Claude cache-TTL experiments. See [`ARCHITECTURE.md`](ARCHITECTURE.md) for routing
+non-Claude cache-TTL experiments. See [`ARCHITECTURE.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/ARCHITECTURE.md) for routing
 details.
 
 ### Analyse and fix
@@ -362,7 +362,7 @@ upstream = "http://127.0.0.1:11434"
 ```
 
 The daemon handles model routing and cloud authentication. See the Ollama details in
-[`ARCHITECTURE.md`](ARCHITECTURE.md) and the routing notes below.
+[`ARCHITECTURE.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/ARCHITECTURE.md) and the routing notes below.
 
 ### Claude Code + Ollama cloud
 
@@ -393,15 +393,15 @@ The only proxy-level cache levers are ones that preserve the cached prefix:
 - `AAP_KEEP_ALIVE=1 aap run claude` — replay the last request with `max_tokens: 1`.
 
 Request-body rewriting was measured and mostly loses to the provider's prompt cache. See
-[`docs/optimization/FINDINGS.md`](docs/optimization/FINDINGS.md).
+[`docs/optimization/FINDINGS.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/docs/optimization/FINDINGS.md).
 
 ## Benchmarks
 
 `benchmarks/` contains reproducible task fixtures. The runner resets the workspace,
 invokes the agent, verifies the result, and tags the session with `verify=pass|fail`.
 `aap check --baseline <tag> --current <tag>` gates regressions in cost, tool calls or
-context growth. See [`benchmarks/README.md`](benchmarks/README.md) and
-[`docs/validation-architecture.md`](docs/validation-architecture.md).
+context growth. See [`benchmarks/README.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/benchmarks/README.md) and
+[`docs/validation-architecture.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/docs/validation-architecture.md).
 
 ### Agent registry
 
@@ -427,11 +427,11 @@ npm run build
 
 ## Documentation
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — design, routing, storage, security.
-- [`ROADMAP.md`](ROADMAP.md) — what is next.
-- [`docs/REQUEST-KINDS.md`](docs/REQUEST-KINDS.md) — request classification.
-- [`VISION.md`](VISION.md) — why this exists.
+- [`ARCHITECTURE.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/ARCHITECTURE.md) — design, routing, storage, security.
+- [`ROADMAP.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/ROADMAP.md) — what is next.
+- [`docs/REQUEST-KINDS.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/docs/REQUEST-KINDS.md) — request classification.
+- [`VISION.md`](https://github.com/rguiu/ai-agent-profiler/blob/main/VISION.md) — why this exists.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MIT. See [`LICENSE`](https://github.com/rguiu/ai-agent-profiler/blob/main/LICENSE).
