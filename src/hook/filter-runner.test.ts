@@ -74,7 +74,10 @@ describe("grep filter", () => {
     const input = lines.join("\n");
     const out = applyFilter(REGISTRY, "grep", "", input);
     const outLines = out.split("\n");
-    expect(outLines.length).toBeLessThanOrEqual(5);
+    // Five matches, then a line saying how many were dropped — dropping them
+    // silently was the old behaviour.
+    expect(outLines.length).toBeLessThanOrEqual(6);
+    expect(out).toContain("more match");
   });
 
   it("passes through when under max lines", () => {
@@ -125,7 +128,7 @@ describe("cat filter", () => {
     for (let i = 0; i < 100; i++) lines.push(`line ${i}`);
     const input = lines.join("\n");
     const out = applyFilter(REGISTRY, "cat", "", input);
-    expect(out).toContain("... (truncated)");
+    expect(out).toContain("... (truncated:");
     expect(out.split("\n").length).toBeLessThanOrEqual(61);
   });
 
