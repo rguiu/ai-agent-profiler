@@ -160,6 +160,59 @@ aap config                        # print resolved config
 aap --version
 ```
 
+## Data hygiene
+
+`aap` never deletes on its own — traces and sessions stay until you ask. When
+the store gets large:
+
+```bash
+aap cleanup --dry-run                 # show what would go (nothing is deleted)
+aap cleanup --older-than 90d          # sessions untouched for 90 days
+aap cleanup --keep 200                # keep the 200 most recent sessions
+aap cleanup --empty --orphaned        # zero-request sessions, stray trace files
+```
+
+The age default is 90 days, deliberately longer than Claude Code's 30-day
+transcript retention: whatever still exists is worth keeping. Deleting a
+session also removes its trace files and its search-index chunks.
+
+### What aap does and does not own
+
+`aap` never writes to an agent's files and never copies them. There are two
+independent stores:
+
+| Data                                                                            | Written by                            | Kept by                                     |
+| ------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------- |
+| Raw traces (`~/.aap/data/traces`)                                               | aap's proxy (`serve`, `run`, `route`) | aap — forever, unless you run `aap cleanup` |
+| The index (`aap.sqlite`, `search.sqlite`)                                       | aap                                   | aap — forever, unless you run `aap cleanup` |
+| Agent transcripts (`~/.claude/projects`, `~/.codex/sessions`, opencode's DB, …) | the agent                             | the agent. **aap does not copy them.**      |
+
+`aap import` reads those transcripts once and stores extracted text chunks in
+`search.sqlite`. It does not keep the source file, so if the agent later
+deletes it, `aap` cannot restore it. Only sessions routed through the proxy
+are captured as raw traces, and those are aap's copy.
+
+### Claude Code deletes old transcripts
+
+Claude Code removes `~/.claude/projects/*/*.jsonl` older than
+`cleanupPeriodDays` **on startup, silently**. The default is **30 days**, and
+the key is often not set at all. If your Claude history looks shorter than it
+should, that is the cause — not aap.
+
+To keep it:
+
+```json
+// ~/.claude/settings.json
+{ "cleanupPeriodDays": 3650 }
+```
+
+…then back up `~/.claude/projects` once, and either run `aap import` regularly
+or route the agent through the proxy (`aap route --write`), which keeps the raw
+trace in aap's own store.
+
+Tracked in [#57](https://github.com/rguiu/ai-agent-profiler/issues/57): aap
+should warn before this happens instead of documenting it after the fact.
+
 ## Cost and pricing
 
 Cost precedence is fixed:
