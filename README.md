@@ -119,7 +119,7 @@ aap run <agent>           # or launch an agent with a pinned session: aap run cl
 aap run --meta task=fix-bug --meta harness=opencode opencode
 aap parse [--all]         # derive metrics from captured traces
 aap index [--all]         # build the full-text search index
-aap import                # import Claude Code / opencode transcripts into search
+aap import                # import Claude Code / opencode / Codex / Gemini transcripts
 ```
 
 `aap route` edits the agents' existing config files and `aap route --undo` restores them.
