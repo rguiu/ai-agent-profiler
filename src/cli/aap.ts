@@ -18,6 +18,7 @@ import { install } from "./install.js";
 import { mcp } from "./mcp.js";
 import { parse } from "./parse.js";
 import { pricing } from "./pricing.js";
+import { reportSession } from "./report.js";
 import { route } from "./route.js";
 import { run } from "./run.js";
 import { searchCli } from "./search.js";
@@ -58,6 +59,7 @@ Usage:
   aap advise           Cross-session priorities (what to fix first)
   aap commands         Break down shell commands by token cost
   aap tag <id> k=v     Tag a session with metadata (e.g. verify=pass)
+  aap report <id>      Single-file HTML session report (--out <file>, --open)
   aap export <id>      Export a session report (Markdown; --json for JSON)
   aap compare <ids...> Compare sessions, or --by model|client|harness|project
   aap check --baseline <tag> --current <tag>  Check regression thresholds (exit 0/1)
@@ -114,6 +116,9 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "tag":
       tag(argv.slice(1));
+      return;
+    case "report":
+      reportSession(argv.slice(1));
       return;
     case "export":
       exportSession(argv.slice(1));
