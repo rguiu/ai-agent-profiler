@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  alternateConfigPaths,
   claudeSettingsPatch,
   clientConfigPath,
   configHasPatch,
+  findRoutingConflicts,
   isRouted,
   mergeConfig,
   opencodeConfigPatch,
+  originOfUrl,
   piModelsPatch,
   providerBaseUrl,
+  revertPatch,
 } from "./route-config.js";
 
 const ORIGIN = "http://127.0.0.1:8080";
@@ -213,6 +217,115 @@ describe("configHasPatch", () => {
   });
 });
 
+describe("revertPatch", () => {
+  it("removes only the leaves aap wrote and keeps later edits", () => {
+    const current = {
+      $schema: "https://example.com/schema",
+      env: { FOO: "bar", ANTHROPIC_BASE_URL: `${ORIGIN}/anthropic` },
+      permissions: { allow: ["Bash(npm test)"] },
+    };
+    expect(
+      revertPatch(
+        current,
+        { env: { ANTHROPIC_BASE_URL: `${ORIGIN}/anthropic` } },
+        { $schema: "https://example.com/schema", env: { FOO: "bar" } },
+      ),
+    ).toEqual({
+      $schema: "https://example.com/schema",
+      env: { FOO: "bar" },
+      permissions: { allow: ["Bash(npm test)"] },
+    });
+  });
+
+  it("restores a value it overwrote", () => {
+    expect(
+      revertPatch(
+        { env: { A: `${ORIGIN}/a` } },
+        { env: { A: `${ORIGIN}/a` } },
+        { env: { A: "https://gw.internal/v1" } },
+      ),
+    ).toEqual({ env: { A: "https://gw.internal/v1" } });
+  });
+
+  it("keeps a value the user changed after routing", () => {
+    expect(
+      revertPatch({ env: { A: "custom" } }, { env: { A: `${ORIGIN}/a` } }, {}),
+    ).toEqual({ env: { A: "custom" } });
+  });
+
+  it("drops an object that only contained aap's keys", () => {
+    expect(
+      revertPatch(
+        { env: { A: `${ORIGIN}/a` }, other: 1 },
+        { env: { A: `${ORIGIN}/a` } },
+        {},
+      ),
+    ).toEqual({ other: 1 });
+  });
+});
+
+describe("findRoutingConflicts", () => {
+  const allowed = new Set([
+    ORIGIN,
+    "https://api.anthropic.com",
+    "https://api.openai.com",
+  ]);
+
+  it("flags a base URL pointing at a different gateway", () => {
+    const patch = claudeSettingsPatch(ORIGIN, providers);
+    const existing = {
+      env: {
+        ANTHROPIC_BASE_URL: "https://gw.internal/v1",
+        OPENAI_BASE_URL: `${ORIGIN}/openai`,
+      },
+    };
+
+    expect(findRoutingConflicts(existing, patch, allowed)).toEqual([
+      {
+        path: ["env", "ANTHROPIC_BASE_URL"],
+        current: "https://gw.internal/v1",
+        next: `${ORIGIN}/anthropic`,
+      },
+    ]);
+  });
+
+  it("does not flag the provider's own endpoint or the proxy", () => {
+    const patch = claudeSettingsPatch(ORIGIN, providers);
+    const existing = {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.anthropic.com",
+        OPENAI_BASE_URL: `${ORIGIN}/openai`,
+      },
+    };
+    expect(findRoutingConflicts(existing, patch, allowed)).toEqual([]);
+  });
+
+  it("walks nested provider maps", () => {
+    const patch = opencodeConfigPatch(ORIGIN, providers);
+    const existing = {
+      provider: {
+        anthropic: { options: { baseURL: "https://openrouter.ai/api/v1" } },
+      },
+    };
+    expect(findRoutingConflicts(existing, patch, allowed)).toEqual([
+      {
+        path: ["provider", "anthropic", "options", "baseURL"],
+        current: "https://openrouter.ai/api/v1",
+        next: `${ORIGIN}/anthropic/v1`,
+      },
+    ]);
+  });
+});
+
+describe("originOfUrl", () => {
+  it("returns the origin or null", () => {
+    expect(originOfUrl("https://api.anthropic.com/v1/messages")).toBe(
+      "https://api.anthropic.com",
+    );
+    expect(originOfUrl("not a url")).toBeNull();
+  });
+});
+
 describe("clientConfigPath", () => {
   it("uses each agent's user-level config file", () => {
     expect(clientConfigPath("claude", "/h")).toBe("/h/.claude/settings.json");
@@ -220,5 +333,21 @@ describe("clientConfigPath", () => {
       "/h/.config/opencode/opencode.json",
     );
     expect(clientConfigPath("pi", "/h")).toBe("/h/.pi/agent/models.json");
+  });
+
+  it("honours CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME", () => {
+    expect(clientConfigPath("claude", "/h", { CLAUDE_CONFIG_DIR: "/c" })).toBe(
+      "/c/settings.json",
+    );
+    expect(
+      clientConfigPath("opencode", "/h", { XDG_CONFIG_HOME: "/xdg" }),
+    ).toBe("/xdg/opencode/opencode.json");
+  });
+
+  it("knows the sibling JSONC file opencode may load", () => {
+    expect(alternateConfigPaths("opencode", "/h")).toEqual([
+      "/h/.config/opencode/opencode.jsonc",
+    ]);
+    expect(alternateConfigPaths("claude", "/h")).toEqual([]);
   });
 });

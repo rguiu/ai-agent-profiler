@@ -17,15 +17,35 @@ import { basename } from "node:path";
 export const OLLAMA_BLOCK_BEGIN = "# >>> aap route: ollama >>>";
 export const OLLAMA_BLOCK_END = "# <<< aap route: ollama <<<";
 
-/** `export OLLAMA_HOST=http://…` in the user's own part of the profile. */
-const EXPORTED_OLLAMA_HOST_RE =
-  /^\s*export\s+OLLAMA_HOST=(?:"([^"]+)"|'([^']+)'|([^\s#]+))/;
+/** `export OLLAMA_HOST=…` (POSIX) or `set -gx OLLAMA_HOST …` (fish). */
+const EXPORTED_OLLAMA_HOST_RES = [
+  /^\s*export\s+OLLAMA_HOST=(?:"([^"]+)"|'([^']+)'|([^\s#]+))/,
+  /^\s*set\s+(?:-gx|--global|--export|-x)\s+OLLAMA_HOST\s+(?:"([^"]+)"|'([^']+)'|([^\s#]+))/,
+];
 
 /** Origin the managed block assigns, when there is one. */
 const MANAGED_ORIGIN_RE = /OLLAMA_HOST=(?:"([^"]+)"|'([^']+)')/;
 
 /** Base URL the block exports for clients that build their own HTTP request. */
-const MANAGED_BASE_URL_RE = /OLLAMA_BASE_URL=(?:"([^"]+)"|'([^']+)')/;
+const MANAGED_BASE_URL_RE =
+  /OLLAMA_BASE_URL\s*(?:=\s*)?(?:"([^"]+)"|'([^']+)')/;
+
+export type ShellKind = "posix" | "fish";
+
+/** Syntax family for `$SHELL`, or null for a shell we don't write. */
+export function shellKind(
+  env: NodeJS.ProcessEnv = process.env,
+): ShellKind | null {
+  switch (basename(env.SHELL ?? "")) {
+    case "zsh":
+    case "bash":
+      return "posix";
+    case "fish":
+      return "fish";
+    default:
+      return null;
+  }
+}
 
 /** OpenAI-compatible base URL for a proxy origin (`OLLAMA_HOST` carries no path). */
 export function ollamaBaseUrl(origin: string): string {
@@ -42,14 +62,19 @@ export function shellProfilePath(
       return `${home}/.zshrc`;
     case "bash":
       return `${home}/.bashrc`;
+    case "fish":
+      return `${home}/.config/fish/config.fish`;
     default:
       return null;
   }
 }
 
 /** The block `aap route` writes: route `ollama launch`, nothing else. */
-export function ollamaShellBlock(origin: string): string {
-  return [
+export function ollamaShellBlock(
+  origin: string,
+  kind: ShellKind = "posix",
+): string {
+  const header = [
     OLLAMA_BLOCK_BEGIN,
     "# `ollama launch <agent>` builds the agent's base URL from OLLAMA_HOST when",
     "# it starts, so the provider entries `aap route` writes for opencode and pi",
@@ -57,6 +82,23 @@ export function ollamaShellBlock(origin: string): string {
     "# bind address and has to keep its own.",
     "# Clients that build the HTTP request themselves only read OLLAMA_BASE_URL,",
     "# so the proxy's `/v1` is exported too.",
+  ];
+  if (kind === "fish") {
+    return [
+      ...header,
+      `set -gx OLLAMA_BASE_URL '${ollamaBaseUrl(origin)}'`,
+      "function ollama",
+      '  if test "$argv[1]" = "launch"',
+      `    OLLAMA_HOST='${origin}' command ollama $argv`,
+      "  else",
+      "    command ollama $argv",
+      "  end",
+      "end",
+      OLLAMA_BLOCK_END,
+    ].join("\n");
+  }
+  return [
+    ...header,
     `export OLLAMA_BASE_URL='${ollamaBaseUrl(origin)}'`,
     "ollama() {",
     '  if [ "$1" = "launch" ]; then',
@@ -91,8 +133,12 @@ export function ollamaShellState(text: string): OllamaShellState {
 
   let exportedOrigin: string | null = null;
   for (const line of outsideManaged.split("\n")) {
-    const match = EXPORTED_OLLAMA_HOST_RE.exec(line);
-    if (match) exportedOrigin = match[1] ?? match[2] ?? match[3] ?? null;
+    for (const regex of EXPORTED_OLLAMA_HOST_RES) {
+      const match = regex.exec(line);
+      if (!match) continue;
+      exportedOrigin = match[1] ?? match[2] ?? match[3] ?? null;
+      break;
+    }
   }
 
   return {
@@ -104,8 +150,12 @@ export function ollamaShellState(text: string): OllamaShellState {
 }
 
 /** Add the managed block, or update an existing one to `origin`. */
-export function upsertOllamaBlock(text: string, origin: string): string {
-  const block = ollamaShellBlock(origin);
+export function upsertOllamaBlock(
+  text: string,
+  origin: string,
+  kind: ShellKind = "posix",
+): string {
+  const block = ollamaShellBlock(origin, kind);
   const managed = managedRange(text);
   if (managed !== null) {
     return text.slice(0, managed.start) + block + text.slice(managed.end);
