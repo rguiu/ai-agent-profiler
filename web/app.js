@@ -250,10 +250,15 @@ async function dashboard() {
     ["Cache hit", `${cacheRate}%`],
     [
       "Input tokens",
-      `${numCompact(stats.input_tokens)} · ~${numCompact(avgIn)}/req`,
+      numCompact(stats.input_tokens),
+      `~${numCompact(avgIn)}/req`,
     ],
     ["Output tokens", numCompact(stats.output_tokens)],
-    ["Est. cost", `$${stats.cost.toFixed(2)} · $${avgCost.toFixed(2)}/session`],
+    [
+      "Est. cost",
+      `$${stats.cost.toFixed(2)}`,
+      `$${avgCost.toFixed(2)}/session`,
+    ],
     ...(latP50 ? [["Latency (p50)", latP50]] : []),
     ...(trendHtml ? [["Cache trend (7d)", trendHtml]] : []),
   ];
@@ -309,8 +314,8 @@ async function dashboard() {
     <div class="cards">
       ${cards
         .map(
-          ([l, v]) =>
-            `<div class="card"><div class="label">${l}</div><div class="value">${v}</div></div>`,
+          ([l, v, sub]) =>
+            `<div class="card"><div class="label">${l}</div><div class="value">${v}</div>${sub ? `<div class="value-sub">${sub}</div>` : ""}</div>`,
         )
         .join("")}
     </div>
@@ -1781,6 +1786,49 @@ async function render() {
   } catch (err) {
     app.innerHTML = `<p class="error">Error: ${esc(err.message)}</p>`;
   }
+}
+
+// Theme: the inline head script picks the initial value (stored choice, else
+// the OS preference). This keeps the toggle, label and storage in sync after
+// that. A system change only applies while the user has not made a choice.
+const THEME_KEY = "aap-theme";
+const themeToggle = document.getElementById("theme-toggle");
+const currentTheme = () =>
+  document.documentElement.dataset.theme === "light" ? "light" : "dark";
+function applyTheme(theme, persist) {
+  document.documentElement.dataset.theme = theme;
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // Storage is optional; the in-page choice still works.
+    }
+  }
+  if (themeToggle) {
+    const next = theme === "dark" ? "light" : "dark";
+    themeToggle.setAttribute("aria-label", `Switch to ${next} theme`);
+    themeToggle.setAttribute("title", `Switch to ${next} theme`);
+  }
+}
+applyTheme(currentTheme(), false);
+themeToggle?.addEventListener("click", () => {
+  applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
+});
+if (window.matchMedia) {
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const onSystemTheme = (event) => {
+    let saved = null;
+    try {
+      saved = localStorage.getItem(THEME_KEY);
+    } catch {
+      // Ignore storage failures.
+    }
+    if (saved !== "light" && saved !== "dark") {
+      applyTheme(event.matches ? "dark" : "light", false);
+    }
+  };
+  if (media.addEventListener) media.addEventListener("change", onSystemTheme);
+  else if (media.addListener) media.addListener(onSystemTheme);
 }
 
 document.getElementById("refresh").addEventListener("click", render);
