@@ -6,6 +6,7 @@ import {
   ollamaShellBlock,
   ollamaShellState,
   removeOllamaBlock,
+  shellKind,
   shellProfilePath,
   upsertOllamaBlock,
 } from "./shell-profile.js";
@@ -21,9 +22,18 @@ describe("shellProfilePath", () => {
     );
   });
 
+  it("supports fish", () => {
+    expect(shellProfilePath("/h", { SHELL: "/usr/bin/fish" })).toBe(
+      "/h/.config/fish/config.fish",
+    );
+    expect(shellKind({ SHELL: "/usr/bin/fish" })).toBe("fish");
+    expect(shellKind({ SHELL: "/bin/zsh" })).toBe("posix");
+  });
+
   it("refuses a shell whose syntax it doesn't write", () => {
-    expect(shellProfilePath("/h", { SHELL: "/usr/bin/fish" })).toBeNull();
+    expect(shellProfilePath("/h", { SHELL: "/usr/bin/tcsh" })).toBeNull();
     expect(shellProfilePath("/h", {})).toBeNull();
+    expect(shellKind({ SHELL: "/usr/bin/tcsh" })).toBeNull();
   });
 });
 
@@ -43,6 +53,14 @@ describe("ollamaShellBlock", () => {
       `export OLLAMA_BASE_URL='${ORIGIN}/v1'`,
     );
     expect(ollamaBaseUrl(`${ORIGIN}/`)).toBe(`${ORIGIN}/v1`);
+  });
+
+  it("writes fish syntax when the shell is fish", () => {
+    const block = ollamaShellBlock(ORIGIN, "fish");
+    expect(block).toContain(`set -gx OLLAMA_BASE_URL '${ORIGIN}/v1'`);
+    expect(block).toContain(`OLLAMA_HOST='${ORIGIN}' command ollama $argv`);
+    expect(block).toContain('if test "$argv[1]" = "launch"');
+    expect(block).not.toContain("export OLLAMA_BASE_URL");
   });
 });
 

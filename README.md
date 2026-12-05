@@ -1,5 +1,8 @@
 # AI Agent Profiler
 
+[![npm version](https://img.shields.io/npm/v/ai-agent-profiler.svg)](https://www.npmjs.com/package/ai-agent-profiler)
+[![CI](https://github.com/rguiu/ai-agent-profiler/actions/workflows/ci.yml/badge.svg)](https://github.com/rguiu/ai-agent-profiler/actions/workflows/ci.yml)
+
 A **local-first profiler for AI coding agents**. Point an agent at the proxy, use it
 normally, and get raw traces, token/cost accounting, session health, and concrete fixes —
 without sending prompts or keys anywhere.
@@ -12,10 +15,7 @@ It is a **performance profiler**, not an observability platform, not a gateway. 
 ## Quick start
 
 ```bash
-# from a checkout (see Installation for details)
-npm install
-npm run build
-npm link
+npm install -g ai-agent-profiler
 
 aap demo               # synthetic sessions: see the reports, no agent needed
 aap install            # seed ~/.aap/config.toml and ~/.aap/data/
@@ -80,10 +80,24 @@ _Session detail: health issues with request evidence, cost, request timeline and
 
 ## Installation
 
-Requires **Node 20+**. zstd capture parsing needs Node 22.15+ (older Node falls back to
+Requires **Node 22+**. zstd capture parsing needs Node 22.15+ (older Node falls back to
 the previous behaviour).
 
-### From source (current)
+### npm (recommended)
+
+```bash
+npm install -g ai-agent-profiler
+aap install
+```
+
+If your global npm prefix is not writable, use a user prefix:
+
+```bash
+npm install -g --prefix "$HOME/.local" ai-agent-profiler
+# then add $HOME/.local/bin to PATH
+```
+
+### From source
 
 ```bash
 git clone https://github.com/rguiu/ai-agent-profiler.git
@@ -94,14 +108,22 @@ npm link              # or: npm install -g .
 aap install
 ```
 
-### npm
-
-The package is intended for `npm install -g ai-agent-profiler`; until the first publish,
-use the source path above.
-
 `aap install` is safe to re-run. It creates `~/.aap/config.toml` and `~/.aap/data/` with
 private permissions and never overwrites an existing config; new fields from the example
 config are appended for review.
+
+If the global install fails:
+
+- `better-sqlite3` is a native module. Prebuilt binaries are downloaded on install; on a
+  platform without one, install a C/C++ toolchain (`python3`, `make`, a C++ compiler)
+  and re-run.
+- With npm's strict script blocking (`strict-allow-scripts=true`), approve the native
+  dependency's install script (`npm approve-scripts better-sqlite3`) or run
+  `npm install --foreground-scripts` so the prebuild/compile step runs.
+- `EACCES` on the global prefix: use the `--prefix "$HOME/.local"` form above.
+
+`aap doctor` checks Node, config, storage, the port and the native database before you
+start.
 
 Config resolution: `$AAP_CONFIG` → `~/.aap/config.toml` → `./config.toml`.
 

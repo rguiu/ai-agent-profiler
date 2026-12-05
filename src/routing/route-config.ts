@@ -162,19 +162,46 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Absolute path of a client's config file. */
-export function clientConfigPath(client: ClientId, home: string): string {
+export function clientConfigPath(
+  client: ClientId,
+  home: string,
+  env: NodeJS.ProcessEnv = {},
+): string {
   switch (client) {
-    case "claude":
-      return `${home}/.claude/settings.json`;
-    case "opencode":
-      return `${home}/.config/opencode/opencode.json`;
+    case "claude": {
+      // Claude Code supports an alternate config directory (e.g. a profile per
+      // project) and reads settings.json from it.
+      const dir = env.CLAUDE_CONFIG_DIR;
+      return dir ? `${dir}/settings.json` : `${home}/.claude/settings.json`;
+    }
+    case "opencode": {
+      // opencode follows the XDG base directory on Linux/macOS.
+      const configHome = env.XDG_CONFIG_HOME || `${home}/.config`;
+      return `${configHome}/opencode/opencode.json`;
+    }
     case "pi":
       return `${home}/.pi/agent/models.json`;
     case "ollama":
       // Not a config file: ollama's launcher rewrites the agent's provider from
       // OLLAMA_HOST, so `aap route` owns a scoped function in the login profile.
-      return shellProfilePath(home) ?? `${home}/.zshrc`;
+      return shellProfilePath(home, env) ?? `${home}/.zshrc`;
   }
+}
+
+/**
+ * Files a client may load *beside* the one `aap` writes, or instead of it.
+ *
+ * opencode accepts `opencode.jsonc`; users often keep the model/schema there and
+ * let `aap route` own `opencode.json`. Reading both lets `aap route` report a
+ * conflict instead of claiming a client is unrouted.
+ */
+export function alternateConfigPaths(
+  client: ClientId,
+  home: string,
+  env: NodeJS.ProcessEnv = {},
+): string[] {
+  if (client !== "opencode") return [];
+  return [clientConfigPath(client, home, env).replace(/\.json$/, ".jsonc")];
 }
 
 export function clientPatch(
@@ -230,6 +257,119 @@ export function configHasPatch(config: unknown, patch: unknown): boolean {
     );
   }
   return config === patch;
+}
+
+/**
+ * Undo the leaves `patch` wrote, using `original` (the backup) as the source of
+ * truth for what they were before.
+ *
+ * `aap route --undo` must not restore the whole backup: users edit these files
+ * after routing (adding MCP servers, models, permissions), and restoring the
+ * backup would silently throw those edits away. A leaf is reverted only while
+ * it still equals what `aap` wrote; a user-changed value is kept.
+ */
+export function revertPatch(
+  current: unknown,
+  patch: unknown,
+  original: unknown,
+): unknown {
+  if (!isRecord(patch) || !isRecord(current)) return current;
+  const before = isRecord(original) ? original : {};
+  const out: Record<string, unknown> = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (!(key in out)) continue;
+    const currentValue = out[key];
+    if (isRecord(value)) {
+      if (!isRecord(currentValue)) continue;
+      const next = revertPatch(currentValue, value, before[key]);
+      if (
+        isRecord(next) &&
+        Object.keys(next).length === 0 &&
+        !(key in before)
+      ) {
+        delete out[key];
+      } else {
+        out[key] = next;
+      }
+      continue;
+    }
+    if (!deepEqual(currentValue, value)) continue;
+    if (key in before) out[key] = before[key];
+    else delete out[key];
+  }
+  return out;
+}
+
+export interface RoutingConflict {
+  /** Key path inside the client config, e.g. `["env","ANTHROPIC_BASE_URL"]`. */
+  path: string[];
+  current: string;
+  next: string;
+}
+
+/**
+ * Existing URLs that `aap` would replace and that point at an origin the user
+ * chose deliberately — a gateway, another proxy, a self-hosted endpoint — rather
+ * than the provider's own API or an earlier `aap` origin.
+ */
+export function findRoutingConflicts(
+  existing: unknown,
+  patch: unknown,
+  allowedOrigins: ReadonlySet<string>,
+  prefix: string[] = [],
+): RoutingConflict[] {
+  if (!isRecord(existing) || !isRecord(patch)) return [];
+  const conflicts: RoutingConflict[] = [];
+  for (const [key, value] of Object.entries(patch)) {
+    if (!(key in existing)) continue;
+    const current = existing[key];
+    const path = [...prefix, key];
+    if (isRecord(value)) {
+      conflicts.push(
+        ...findRoutingConflicts(current, value, allowedOrigins, path),
+      );
+      continue;
+    }
+    if (
+      typeof value === "string" &&
+      typeof current === "string" &&
+      current !== value &&
+      /^https?:\/\//i.test(current)
+    ) {
+      const origin = originOfUrl(current);
+      if (origin !== null && !allowedOrigins.has(origin)) {
+        conflicts.push({ path, current, next: value });
+      }
+    }
+  }
+  return conflicts;
+}
+
+/** `https://api.example.com/v1` → `https://api.example.com`. Null when invalid. */
+export function originOfUrl(value: string): string | null {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return (
+      a.length === b.length &&
+      a.every((item, index) => deepEqual(item, b[index]))
+    );
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => key in b && deepEqual(a[key], b[key]))
+    );
+  }
+  return false;
 }
 
 function collectStrings(value: unknown, out: string[], depth = 0): void {

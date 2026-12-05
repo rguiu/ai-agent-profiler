@@ -31,6 +31,10 @@ beforeEach(() => {
   saved.HOME = process.env.HOME;
   saved.AAP_CONFIG = process.env.AAP_CONFIG;
   saved.SHELL = process.env.SHELL;
+  saved.XDG_CONFIG_HOME = process.env.XDG_CONFIG_HOME;
+  saved.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.XDG_CONFIG_HOME;
+  delete process.env.CLAUDE_CONFIG_DIR;
   process.env.HOME = home;
   process.env.AAP_CONFIG = configPath;
   process.env.SHELL = "/bin/zsh";
@@ -49,6 +53,13 @@ afterEach(() => {
   else process.env.AAP_CONFIG = saved.AAP_CONFIG;
   if (saved.SHELL === undefined) delete process.env.SHELL;
   else process.env.SHELL = saved.SHELL;
+  if (saved.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME;
+  else process.env.XDG_CONFIG_HOME = saved.XDG_CONFIG_HOME;
+  if (saved.CLAUDE_CONFIG_DIR === undefined) {
+    delete process.env.CLAUDE_CONFIG_DIR;
+  } else {
+    process.env.CLAUDE_CONFIG_DIR = saved.CLAUDE_CONFIG_DIR;
+  }
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -224,6 +235,86 @@ describe("aap route", () => {
       },
     });
   });
+
+  it("undo removes only aap's keys, keeping edits made after routing", async () => {
+    const settings = join(home, ".claude/settings.json");
+    writeJson(settings, { env: { FOO: "bar" } });
+    await route(["--write", "claude"]);
+
+    // The user edits the same file after routing.
+    const routed = read(settings);
+    routed.permissions = { allow: ["Bash(npm test)"] };
+    (routed.env as Record<string, string>).FOO = "baz";
+    writeJson(settings, routed);
+
+    await route(["--undo"]);
+    expect(read(settings)).toEqual({
+      env: { FOO: "baz" },
+      permissions: { allow: ["Bash(npm test)"] },
+    });
+  });
+
+  it("refuses to overwrite a foreign base URL unless --force", async () => {
+    const settings = join(home, ".claude/settings.json");
+    writeJson(settings, {
+      env: { ANTHROPIC_BASE_URL: "https://gw.internal/v1" },
+    });
+
+    await route(["--write", "claude"]);
+    expect(read(settings).env).toEqual({
+      ANTHROPIC_BASE_URL: "https://gw.internal/v1",
+    });
+
+    await route(["--write", "--force", "claude"]);
+    expect(read(settings).env).toMatchObject({
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1/anthropic",
+    });
+
+    // Undo restores the gateway the user had before --force.
+    await route(["--undo"]);
+    expect(read(settings)).toEqual({
+      env: { ANTHROPIC_BASE_URL: "https://gw.internal/v1" },
+    });
+  });
+
+  it("merges into a JSONC config instead of calling it broken", async () => {
+    const path = join(home, ".config/opencode/opencode.json");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `{\n  // keep the model\n  "model": "x",\n}\n`);
+
+    await route(["--write", "opencode"]);
+    const written = read(path);
+    expect(written.model).toBe("x");
+    expect(written.provider).toBeDefined();
+
+    await route(["--undo"]);
+    expect(read(path)).toEqual({ model: "x" });
+  });
+
+  it("routes opencode under XDG_CONFIG_HOME", async () => {
+    process.env.XDG_CONFIG_HOME = join(home, "xdg");
+
+    await route(["--write", "opencode"]);
+    const path = join(home, "xdg/opencode/opencode.json");
+    expect(existsSync(path)).toBe(true);
+
+    await route(["--undo"]);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("emits machine-readable status with --json", async () => {
+    await route(["--json", "claude"]);
+
+    const raw = vi
+      .mocked(console.log)
+      .mock.calls.map((args) => args.map(String).join(" "))
+      .join("\n");
+    const parsed = JSON.parse(raw) as {
+      clients: { client: string; state: string }[];
+    };
+    expect(parsed.clients[0]?.client).toBe("claude");
+    expect(parsed.clients[0]?.state).toContain("no config file");
+  });
 });
 
 describe("aap route ollama", () => {
@@ -298,12 +389,26 @@ describe("aap route ollama", () => {
   });
 
   it("does not edit a shell profile it cannot write", async () => {
-    process.env.SHELL = "/usr/bin/fish";
+    process.env.SHELL = "/usr/bin/tcsh";
 
     await route(["--write", "ollama"]);
 
     expect(existsSync(profile())).toBe(false);
     expect(existsSync(join(home, ".config/fish/config.fish"))).toBe(false);
+  });
+
+  it("writes fish syntax into the fish profile", async () => {
+    process.env.SHELL = "/usr/bin/fish";
+
+    await route(["--write", "ollama"]);
+
+    const fish = join(home, ".config/fish/config.fish");
+    const written = readFileSync(fish, "utf8");
+    expect(written).toContain("set -gx OLLAMA_BASE_URL");
+    expect(written).toContain("function ollama");
+
+    await route(["--undo"]);
+    expect(existsSync(fish)).toBe(false);
   });
 
   it("leaves a user's own matching export alone", async () => {

@@ -40,7 +40,7 @@ export function loadConfig(
       .map((candidate) => `  - ${candidate}`)
       .join("\n");
     throw new ConfigError(
-      `No config file found. Looked in:\n${looked}\n\nRun ./install.sh (creates ~/.aap/config.toml), or copy config.example.toml to ~/.aap/config.toml, or set AAP_CONFIG.`,
+      `No config file found. Looked in:\n${looked}\n\nRun \`aap install\` (creates ~/.aap/config.toml), or copy config.example.toml to ~/.aap/config.toml, or set AAP_CONFIG.`,
     );
   }
 
