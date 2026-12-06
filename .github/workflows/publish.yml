@@ -47,6 +47,17 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      # Release gate: install the exact tarball into a clean prefix and HOME,
+      # then exercise the CLI, demo data, proxy, UI and route write/undo.
+      - name: Pack the package
+        id: pack
+        run: |
+          tarball=$(npm pack --silent --pack-destination /tmp)
+          echo "tarball=/tmp/$tarball" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the packed package
+        run: bash scripts/verify-package.sh "${{ steps.pack.outputs.tarball }}"
+
       # A tag may be pushed after a manual publish (e.g. the first release),
       # or a previous run may have partially completed. Treat an existing
       # version as success instead of failing the release.
@@ -62,21 +73,38 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Pre-releases (1.0.0-rc.1, 2.0.0-beta.1, …) go to `next`, never `latest`.
+      - name: Choose npm dist-tag
+        id: disttag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          case "$VERSION" in
+            *-*) echo "tag=next" >> "$GITHUB_OUTPUT" ;;
+            *) echo "tag=latest" >> "$GITHUB_OUTPUT" ;;
+          esac
+
       # Trusted Publishing: configure this repository/workflow on npmjs.com.
       # No NPM_TOKEN is required when OIDC is enabled.
       - name: Publish to npm
         if: steps.published.outputs.skip != 'true'
-        run: npm publish --access public --provenance
+        run: npm publish --access public --provenance --tag "${{ steps.disttag.outputs.tag }}"
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "::notice::release $GITHUB_REF_NAME already exists"
           else
+            case "$VERSION" in
+              *-*) prerelease="--prerelease" ;;
+              *) prerelease="" ;;
+            esac
             gh release create "$GITHUB_REF_NAME" \
               --title "$GITHUB_REF_NAME" \
               --generate-notes \
-              --verify-tag
+              --verify-tag \
+              $prerelease
           fi
