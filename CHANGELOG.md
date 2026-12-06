@@ -5,24 +5,17 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is
 `0`, minor releases may contain breaking changes.
 
-## [Unreleased]
+## [1.0.0-rc.1] - 2026-12-06
+
+First 1.x release candidate. Runtime behaviour is unchanged from `0.1.0`; this
+release is a stability checkpoint and adds release automation.
 
 ### Added
 
-- `aap route --force` to allow overwriting a base URL that points at a different
-  gateway, and `--json` / `--dry-run` output for scripting.
-
-### Changed
-
-- Node 22+ is now the supported runtime.
-
-### Fixed
-
-- `aap route --undo` removes only the keys `aap` wrote instead of restoring the whole
-  backup, so later edits to the same config are preserved.
-- JSON configs with comments (JSONC) are read correctly.
-- Config discovery respects `$XDG_CONFIG_HOME` for opencode.
-- The missing-config error now points at `aap install` instead of `./install.sh`.
+- A tag-triggered release gate that packs and install-smokes the exact tarball
+  before publishing.
+- Pre-release versions publish under the `next` dist-tag and create a GitHub
+  pre-release instead of moving `latest`.
 
 ### Removed
 
@@ -37,7 +30,21 @@ All notable changes to this project are documented here. The format follows
 - Raw NDJSON traces with secret redaction and gzip/br/deflate/zstd support.
 - Token, cost and cache accounting with a bundled pricing catalogue.
 - Session health, cross-session advice, comparisons and Markdown/JSON export.
-- Web dashboard at `/ui`, read API, full-text search and an MCP server.
-- `aap route` for Claude Code, opencode, pi and Ollama, with dry-run, backups and undo.
+- Web dashboard at `/ui` with light and dark themes, read API, full-text search
+  and an MCP server.
+- `aap route` for Claude Code, opencode, pi and Ollama, with dry-run, backups,
+  safe undo, JSONC and XDG support, and `--force` for explicit overrides.
 - Shell-hook wrappers that trim noisy tool output before it enters context.
 - Benchmark fixtures, verification runs and regression gates.
+
+### Changed
+
+- Node 22+ is now the supported runtime.
+
+### Fixed
+
+- `aap route --undo` removes only the keys `aap` wrote instead of restoring the
+  whole backup, so later edits to the same config are preserved.
+- JSON configs with comments (JSONC) are read correctly.
+- Config discovery respects `$XDG_CONFIG_HOME` for opencode.
+- The missing-config error now points at `aap install` instead of `./install.sh`.
