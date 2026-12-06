@@ -34,6 +34,7 @@
   "files": [
     "dist",
     "web",
+    "CHANGELOG.md",
     "config.example.toml",
     "!dist/**/*.test.js",
     "!dist/**/*.test.d.ts",
@@ -52,7 +53,7 @@
     "prepublishOnly": "npm run build"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

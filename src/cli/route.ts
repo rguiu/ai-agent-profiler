@@ -7,17 +7,23 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { loadConfig, withBuiltinProviders } from "../config/index.js";
 import {
   CLIENT_IDS,
+  alternateConfigPaths,
   clientConfigPath,
   clientPatch,
   configHasPatch,
+  findRoutingConflicts,
   isRouted,
   mergeConfig,
+  originOfUrl,
+  revertPatch,
   type ClientId,
+  type RoutingConflict,
 } from "../routing/route-config.js";
+import { parseJsonc } from "../routing/jsonc.js";
 import { proxyOrigin } from "../routing/origin.js";
 import {
   findRoutingHazards,
@@ -28,6 +34,7 @@ import {
   ollamaBaseUrl,
   ollamaShellState,
   removeOllamaBlock,
+  shellKind,
   shellProfilePath,
   upsertOllamaBlock,
 } from "../routing/shell-profile.js";
@@ -35,17 +42,39 @@ import {
 const BACKUP_SUFFIX = ".aap-backup";
 const MARKER_VERSION = 1;
 
+interface MarkerFile {
+  path: string;
+  existed: boolean;
+  kind?: "json" | "shell";
+  /** The exact keys `aap` wrote, so `--undo` can remove only those. */
+  patch?: Record<string, unknown>;
+}
+
 interface Marker {
   version: number;
   origin: string;
-  files: { path: string; existed: boolean; kind?: "json" | "shell" }[];
+  files: MarkerFile[];
 }
 
 interface Options {
   write: boolean;
   undo: boolean;
+  force: boolean;
+  json: boolean;
   cacheTtl?: "1h";
   clients: ClientId[];
+}
+
+interface ClientReport {
+  client: ClientId;
+  path: string | null;
+  state: string;
+  /** The patch (or a human summary for the shell route). */
+  patch: unknown;
+  conflicts: RoutingConflict[];
+  notes: string[];
+  written: boolean;
+  skipped?: string;
 }
 
 /**
@@ -72,19 +101,31 @@ export async function route(args: string[]): Promise<void> {
   const config = withBuiltinProviders(loadConfig());
   const origin = proxyOrigin(config.server);
   const healthy = await probe(origin);
+  const home = homedir();
+  const reports: ClientReport[] = [];
 
-  printHealth(origin, healthy);
+  if (!opts.json) printHealth(origin, healthy);
 
   const targets = opts.clients.length > 0 ? opts.clients : [...CLIENT_IDS];
-  if (targets.includes("opencode")) {
-    printOpenCodeRoutingHazards(origin, Object.keys(config.providers));
+  const hazards = targets.includes("opencode")
+    ? collectOpenCodeHazards(origin, Object.keys(config.providers))
+    : [];
+  if (!opts.json) {
+    const lines = formatRoutingHazards(hazards);
+    if (lines.length > 0) console.log("");
+    for (const line of lines) console.log(line);
   }
+
+  const allowedOrigins = allowedOriginsFor(origin, config.providers, home);
   const applied: { client: ClientId; path: string }[] = [];
 
   for (const client of targets) {
     if (client === "ollama") {
-      const path = routeOllama(origin, opts.write);
-      if (path !== null) applied.push({ client, path });
+      const report = routeOllama(origin, opts.write, opts.json);
+      reports.push(report);
+      if (report.written && report.path !== null) {
+        applied.push({ client, path: report.path });
+      }
       continue;
     }
     const patch = clientPatch(client, origin, config.providers, {
@@ -92,43 +133,122 @@ export async function route(args: string[]): Promise<void> {
       cacheTtl: opts.cacheTtl,
     });
     if (Object.keys(patch).length === 0) {
-      console.log(
-        `\n${label(client)}: no matching provider in config — skipped`,
-      );
+      reports.push({
+        client,
+        path: null,
+        state: "skipped",
+        patch,
+        conflicts: [],
+        notes: ["no matching provider in config"],
+        written: false,
+        skipped: "no-provider",
+      });
+      if (!opts.json) {
+        console.log(
+          `\n${label(client)}: no matching provider in config — skipped`,
+        );
+      }
       continue;
     }
-    const path = clientConfigPath(client, homedir());
+    const path = clientConfigPath(client, home, process.env);
     const existing = readJson(path);
     if (existing === "broken") {
-      console.log(
-        `\n${label(client)}: ${displayPath(path)} is not valid JSON — fix it first, nothing written`,
-      );
+      const note = `${displayPath(path)} is not valid JSON — fix it first, nothing written`;
+      reports.push({
+        client,
+        path,
+        state: "invalid",
+        patch,
+        conflicts: [],
+        notes: [note],
+        written: false,
+        skipped: "invalid-json",
+      });
+      if (!opts.json) console.log(`\n${label(client)}: ${note}`);
       continue;
     }
     // A provider added to config after the first `aap route` is missing from the
     // agent's file even though another provider already points at the proxy.
     // Compare the whole patch so the new entry gets written instead of skipped.
     const routed = existing !== null && configHasPatch(existing, patch);
+    const conflicts =
+      existing === null
+        ? []
+        : findRoutingConflicts(existing, patch, allowedOrigins);
+    const notes = [
+      ...alternateNotes(client, path, home),
+      ...projectConfigNotes(client),
+    ];
+    const report: ClientReport = {
+      client,
+      path,
+      state: stateLabel(client, existing, routed, origin),
+      patch,
+      conflicts,
+      notes,
+      written: false,
+    };
+    reports.push(report);
 
-    console.log(`\n${label(client)}  ${displayPath(path)}`);
-    console.log(`  state:  ${stateLabel(client, existing, routed, origin)}`);
-    console.log(`  patch:  ${JSON.stringify(patch)}`);
+    if (!opts.json) {
+      console.log(`\n${label(client)}  ${displayPath(path)}`);
+      console.log(`  state:  ${report.state}`);
+      console.log(`  patch:  ${summarizePatch(client, patch)}`);
+      for (const conflict of conflicts) {
+        console.log(`  conflict: ${formatConflict(conflict)}`);
+      }
+      for (const note of notes) console.log(`  note:   ${note}`);
+    }
 
     if (!opts.write) continue;
-    if (routed) {
-      console.log(`  ...already routed, left untouched`);
+    if (routed && conflicts.length === 0) {
+      if (!opts.json) console.log(`  ...already routed, left untouched`);
+      continue;
+    }
+    if (conflicts.length > 0 && !opts.force) {
+      report.skipped = "conflict";
+      if (!opts.json) {
+        console.log(
+          `  ...refusing to overwrite an existing base URL; re-run with --force`,
+        );
+      }
       continue;
     }
     applyPatch(path, existing, patch, origin);
+    report.written = true;
     applied.push({ client, path });
+    if (!opts.json) {
+      const backup = existsSync(path + BACKUP_SUFFIX);
+      const suffix = backup
+        ? ` (original kept as ${BACKUP_SUFFIX})`
+        : existing === null
+          ? " (created)"
+          : "";
+      console.log(`  wrote:  ${displayPath(path)}${suffix}`);
+    }
+  }
+
+  if (opts.json) {
     console.log(
-      `  wrote:  ${displayPath(path)} (original kept as ${BACKUP_SUFFIX})`,
+      JSON.stringify({ origin, healthy, hazards, clients: reports }, null, 2),
     );
+    return;
   }
 
   if (opts.write) {
+    const skippedConflicts = reports.filter(
+      (report) => report.skipped === "conflict",
+    ).length;
     if (applied.length === 0) {
-      console.log(`\nNothing to do — all selected clients are already routed.`);
+      if (skippedConflicts > 0) {
+        console.log(
+          `\nNothing written — ${skippedConflicts} client(s) have an existing base URL; re-run with --force to overwrite.`,
+        );
+      } else {
+        console.log(
+          `\nNothing to do — all selected clients are already routed.`,
+        );
+      }
     } else {
       console.log(
         `\nRouted ${applied.length} client(s). Start the proxy with \`aap serve\`.`,
@@ -149,6 +269,11 @@ export async function route(args: string[]): Promise<void> {
         );
         console.log(`is loaded before the next \`ollama launch\`.`);
       }
+      if (skippedConflicts > 0) {
+        console.log(
+          `\nSkipped ${skippedConflicts} client(s) with an existing base URL; re-run with --force to overwrite.`,
+        );
+      }
     }
   } else if (targets.some((c) => c !== "ollama")) {
     console.log(
@@ -166,15 +291,20 @@ export async function route(args: string[]): Promise<void> {
 function parseArgs(args: string[]): Options {
   let write = false;
   let undo = false;
+  let force = false;
+  let json = false;
   let cacheTtl: "1h" | undefined;
   const clients: ClientId[] = [];
   for (const arg of args) {
     if (arg === "--write") write = true;
+    else if (arg === "--dry-run") write = false;
     else if (arg === "--undo") undo = true;
+    else if (arg === "--force") force = true;
+    else if (arg === "--json") json = true;
     else if (arg === "--cache-1h") cacheTtl = "1h";
     else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: aap route [--write] [--undo] [--cache-1h] [claude|opencode|pi|ollama ...]",
+        "Usage: aap route [--write|--dry-run] [--undo] [--force] [--json] [--cache-1h] [claude|opencode|pi|ollama ...]",
       );
       process.exit(0);
     } else if ((CLIENT_IDS as readonly string[]).includes(arg)) {
@@ -184,7 +314,7 @@ function parseArgs(args: string[]): Options {
       process.exitCode = 1;
     }
   }
-  return { write, undo, cacheTtl, clients };
+  return { write, undo, force, json, cacheTtl, clients };
 }
 
 async function probe(origin: string): Promise<boolean> {
@@ -212,20 +342,16 @@ function printHealth(origin: string, healthy: boolean): void {
  * sessions to a session from a past `aap run`. Surface it instead of letting it
  * look routed.
  */
-function printOpenCodeRoutingHazards(
+function collectOpenCodeHazards(
   origin: string,
   providers: readonly string[],
-): void {
-  const hazards = findRoutingHazards({
+): ReturnType<typeof findRoutingHazards> {
+  return findRoutingHazards({
     origin,
     providers,
     env: process.env,
     probe: opencodeServiceProbe,
   });
-  const lines = formatRoutingHazards(hazards);
-  if (lines.length === 0) return;
-  console.log("");
-  for (const line of lines) console.log(line);
 }
 
 /**
@@ -238,13 +364,18 @@ function printOpenCodeRoutingHazards(
  * because clients that build the request themselves read that variable and
  * never run `ollama launch`.
  *
- * Returns the profile path when this run changed it.
+ * Returns a report for the machine-readable `--json` output.
  */
-function routeOllama(origin: string, write: boolean): string | null {
+function routeOllama(
+  origin: string,
+  write: boolean,
+  silent = false,
+): ClientReport {
   const home = homedir();
   const path = shellProfilePath(home, process.env);
   const baseUrl = ollamaBaseUrl(origin);
-  console.log(
+  const log = silent ? () => undefined : console.log;
+  log(
     `\n${label("ollama")}  ${path === null ? `(unsupported $SHELL "${process.env.SHELL ?? ""}")` : displayPath(path)}`,
   );
 
@@ -253,12 +384,23 @@ function routeOllama(origin: string, write: boolean): string | null {
     `ollama() { … OLLAMA_HOST='${origin}' command ollama "$@" … }  # \`launch\` only`,
   ].join("  +  ");
   if (path === null) {
-    console.log(`  state:  not routed`);
-    console.log(`  patch:  ${block}`);
-    console.log(
-      `\n  aap route only edits zsh and bash profiles; add this function yourself.`,
+    log(`  state:  not routed`);
+    log(`  patch:  ${block}`);
+    log(
+      `\n  aap route only edits zsh, bash and fish profiles; add this function yourself.`,
     );
-    return null;
+    return {
+      client: "ollama",
+      path: null,
+      state: "not routed",
+      patch: block,
+      conflicts: [],
+      notes: [
+        "aap route only edits zsh, bash and fish profiles; add this yourself",
+      ],
+      written: false,
+      skipped: "unsupported-shell",
+    };
   }
 
   const text = existsSync(path) ? readFileSync(path, "utf8") : "";
@@ -266,35 +408,45 @@ function routeOllama(origin: string, write: boolean): string | null {
   const routed = state.managed
     ? state.managedOrigin === origin && state.managedBaseUrl === baseUrl
     : state.exportedOrigin === origin;
-  console.log(`  state:  ${ollamaStateLabel(state, origin, routed)}`);
-  console.log(`  patch:  ${block}`);
+  const report: ClientReport = {
+    client: "ollama",
+    path,
+    state: ollamaStateLabel(state, origin, routed),
+    patch: block,
+    conflicts: [],
+    notes: [],
+    written: false,
+  };
+  log(`  state:  ${report.state}`);
+  log(`  patch:  ${report.patch}`);
 
-  if (!write) return null;
+  if (!write) return report;
   if (routed) {
-    console.log(
-      state.managed
-        ? `  ...already routed, left untouched`
-        : `  ...your export already routes it; left untouched (it also moves \`ollama serve\`'s bind address)`,
-    );
-    return null;
+    const note = state.managed
+      ? "already routed, left untouched"
+      : "your export already routes it; left untouched (it also moves `ollama serve`'s bind address)";
+    report.notes.push(note);
+    log(`  ...${note}`);
+    return report;
   }
 
   const backup = path + BACKUP_SUFFIX;
   const existed = existsSync(path);
   // Keep the first backup pristine so it is still the file the user had before
-  // `aap route` touched anything.
-  if (existed && !existsSync(backup)) {
+  // `aap route` touched anything. A profile `aap` created has no original.
+  if (existed && !wasCreatedByAap(path) && !existsSync(backup)) {
     writeFileSync(backup, text);
   }
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, upsertOllamaBlock(text, origin));
+  writeFileSync(path, upsertOllamaBlock(text, origin, shellKind() ?? "posix"));
   recordMarker(path, existed, origin, "shell");
-  console.log(
+  report.written = true;
+  log(
     existed
       ? `  wrote:  ${displayPath(path)} (original kept as ${BACKUP_SUFFIX})`
       : `  wrote:  ${displayPath(path)} (created)`,
   );
-  return path;
+  return report;
 }
 
 function ollamaStateLabel(
@@ -329,12 +481,22 @@ function applyPatch(
   mkdirSync(dirname(path), { recursive: true });
   const backup = path + BACKUP_SUFFIX;
   // Keep the first backup as the pristine original: re-writing an already
-  // routed file must not overwrite it with the routed copy.
-  if (existing !== null && !existsSync(backup)) {
+  // routed file must not overwrite it with the routed copy. A file `aap`
+  // created has no user original, so it gets no backup at all.
+  if (existing !== null && !wasCreatedByAap(path) && !existsSync(backup)) {
     writeFileSync(backup, JSON.stringify(existing, null, 2) + "\n");
   }
   writeFileSync(path, JSON.stringify(merged, null, 2) + "\n");
-  recordMarker(path, existing !== null, origin, "json");
+  recordMarker(path, existing !== null, origin, "json", patch);
+}
+
+function wasCreatedByAap(path: string): boolean {
+  const marker = readMarker(markerPathFor(homedir()));
+  return (
+    marker?.files.some(
+      (file) => file.path === path && file.existed === false,
+    ) ?? false
+  );
 }
 
 function recordMarker(
@@ -342,12 +504,23 @@ function recordMarker(
   existed: boolean,
   origin: string,
   kind: "json" | "shell",
+  patch?: Record<string, unknown>,
 ): void {
   const markerPath = markerPathFor(homedir());
   const marker = readMarker(markerPath);
   const files = marker?.files ?? [];
-  if (!files.some((f) => f.path === path)) {
-    files.push({ path, existed, kind });
+  const index = files.findIndex((file) => file.path === path);
+  if (index === -1) {
+    files.push({ path, existed, kind, ...(patch ? { patch } : {}) });
+  } else {
+    const previous = files[index]!;
+    files[index] = {
+      ...previous,
+      kind,
+      // Accumulate every patch `aap` has written, so undo removes providers
+      // added by a later run too. `existed` stays as it was on the first run.
+      ...(patch ? { patch: mergeConfig(previous.patch ?? {}, patch) } : {}),
+    };
   }
   mkdirSync(dirname(markerPath), { recursive: true });
   writeFileSync(
@@ -368,6 +541,12 @@ function undo(home: string): void {
       undoShellProfile(file.path, file.existed);
       continue;
     }
+    if (file.patch) {
+      undoJsonPatch(file);
+      continue;
+    }
+    // Legacy marker (written before the patch was recorded): fall back to the
+    // backup. New markers never take this path.
     const backup = file.path + BACKUP_SUFFIX;
     if (file.existed && existsSync(backup)) {
       renameSync(backup, file.path);
@@ -377,9 +556,45 @@ function undo(home: string): void {
       rmSync(file.path, { force: true });
       console.log(`removed  ${displayPath(file.path)}`);
     }
+    rmSync(backup, { force: true });
   }
   rmSync(markerPath, { force: true });
   console.log("aap route: routing removed.");
+}
+
+/**
+ * Remove only the keys `aap` wrote, keeping edits made after routing (MCP
+ * servers, models, permissions, …). The backup is deleted once the edit is
+ * undone; it was a safety net for this exact operation.
+ */
+function undoJsonPatch(file: MarkerFile): void {
+  const backup = file.path + BACKUP_SUFFIX;
+  if (!existsSync(file.path)) {
+    rmSync(backup, { force: true });
+    return;
+  }
+  const current = readJson(file.path);
+  if (current === "broken" || current === null) {
+    console.log(
+      `skipped  ${displayPath(file.path)} (not valid JSON — left untouched)`,
+    );
+    return;
+  }
+  const backupValue = existsSync(backup) ? readJson(backup) : null;
+  const original =
+    backupValue === "broken" || backupValue === null ? {} : backupValue;
+  const remaining = revertPatch(current, file.patch, original) as Record<
+    string,
+    unknown
+  >;
+  if (Object.keys(remaining).length === 0) {
+    rmSync(file.path, { force: true });
+    console.log(`removed  ${displayPath(file.path)}`);
+  } else {
+    writeFileSync(file.path, JSON.stringify(remaining, null, 2) + "\n");
+    console.log(`unrouted ${displayPath(file.path)}`);
+  }
+  rmSync(backup, { force: true });
 }
 
 /**
@@ -419,12 +634,116 @@ function markerPathFor(home: string): string {
 function readJson(path: string): Record<string, unknown> | null | "broken" {
   if (!existsSync(path)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    // Client configs (notably opencode's) may be JSONC. Reads accept comments;
+    // writes stay strict JSON and keep the original as a backup.
+    const parsed = parseJsonc(readFileSync(path, "utf8")) as unknown;
     if (typeof parsed !== "object" || parsed === null) return "broken";
     return parsed as Record<string, unknown>;
   } catch {
     return "broken";
   }
+}
+
+function allowedOriginsFor(
+  origin: string,
+  providers: Readonly<Record<string, { upstream: string }>>,
+  home: string,
+): Set<string> {
+  const allowed = new Set(originVariants(origin));
+  const marker = readMarker(markerPathFor(home));
+  if (marker?.origin) {
+    for (const variant of originVariants(marker.origin)) allowed.add(variant);
+  }
+  for (const provider of Object.values(providers)) {
+    for (const variant of originVariants(provider.upstream))
+      allowed.add(variant);
+  }
+  return allowed;
+}
+
+/** `127.0.0.1`, `localhost` and `[::1]` name the same proxy. */
+function originVariants(origin: string): string[] {
+  const url = originOfUrl(origin);
+  if (url === null) return [];
+  const parsed = new URL(origin);
+  if (
+    parsed.hostname !== "127.0.0.1" &&
+    parsed.hostname !== "localhost" &&
+    parsed.hostname !== "::1" &&
+    parsed.hostname !== "[::1]"
+  ) {
+    return [url];
+  }
+  const port = parsed.port ? `:${parsed.port}` : "";
+  return [
+    ...new Set([
+      url,
+      `http://127.0.0.1${port}`,
+      `http://localhost${port}`,
+      `http://[::1]${port}`,
+    ]),
+  ];
+}
+
+/** Project-local config can override the user-level file `aap` writes. */
+function projectConfigNotes(client: ClientId): string[] {
+  const cwd = process.cwd();
+  const names =
+    client === "opencode"
+      ? ["opencode.json", "opencode.jsonc"]
+      : client === "claude"
+        ? [".claude/settings.json", ".claude/settings.local.json"]
+        : [];
+  return names
+    .map((name) => join(cwd, name))
+    .filter((path) => existsSync(path))
+    .map(
+      (path) =>
+        `${displayPath(path)} is a project config and may override these settings for this project`,
+    );
+}
+
+/** Non-fatal warnings about sibling config files the client may also load. */
+function alternateNotes(
+  client: ClientId,
+  primaryPath: string,
+  home: string,
+): string[] {
+  const notes: string[] = [];
+  for (const path of alternateConfigPaths(client, home, process.env)) {
+    if (path === primaryPath || !existsSync(path)) continue;
+    notes.push(
+      `${displayPath(path)} also exists; aap writes ${displayPath(primaryPath)} — check that it does not override these providers`,
+    );
+  }
+  return notes;
+}
+
+function summarizePatch(
+  client: ClientId,
+  patch: Record<string, unknown>,
+): string {
+  if (client === "claude") {
+    const env = isRecord(patch.env) ? Object.keys(patch.env) : [];
+    const extra = Object.keys(patch).filter((key) => key !== "env");
+    return [...env, ...extra].join(", ");
+  }
+  if (client === "opencode" || client === "pi") {
+    const providers = client === "opencode" ? patch.provider : patch.providers;
+    const names = isRecord(providers) ? Object.keys(providers) : [];
+    return names.length > 0
+      ? `base URLs for ${names.join(", ")}`
+      : JSON.stringify(patch);
+  }
+  return JSON.stringify(patch);
+}
+
+function formatConflict(conflict: RoutingConflict): string {
+  return `${conflict.path.join(".")} already points at ${conflict.current} (would become ${conflict.next})`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stateLabel(

@@ -111,9 +111,11 @@ export interface ServiceProbe {
 }
 
 export interface RoutingHazard {
-  kind: "env" | "service";
+  kind: "env" | "service" | "config";
   /** Set for `kind: "service"`. */
   pid?: number;
+  /** Set for `kind: "config"`: the `OPENCODE_CONFIG` path. */
+  path?: string;
   sessionIds: string[];
 }
 
@@ -128,6 +130,16 @@ export function findRoutingHazards(opts: {
   probe: ServiceProbe;
 }): RoutingHazard[] {
   const hazards: RoutingHazard[] = [];
+
+  // `OPENCODE_CONFIG` points opencode at a different file entirely, so the
+  // entry `aap route` writes into the default config is never loaded.
+  if (opts.env.OPENCODE_CONFIG) {
+    hazards.push({
+      kind: "config",
+      sessionIds: [],
+      path: opts.env.OPENCODE_CONFIG,
+    });
+  }
 
   const envContent = opts.env.OPENCODE_CONFIG_CONTENT;
   if (envContent) {
@@ -154,7 +166,12 @@ export function formatRoutingHazards(hazards: RoutingHazard[]): string[] {
   const lines: string[] = [];
   for (const hazard of hazards) {
     const sessions = hazard.sessionIds.join(", ");
-    if (hazard.kind === "env") {
+    if (hazard.kind === "config") {
+      lines.push(
+        `warn: OPENCODE_CONFIG is set to ${hazard.path ?? "another file"}.`,
+        `      opencode loads that file instead of the one \`aap route\` writes.`,
+      );
+    } else if (hazard.kind === "env") {
       lines.push(
         `warn: OPENCODE_CONFIG_CONTENT is set in this shell (session ${sessions}).`,
         `      opencode launched from here ignores the config file. Run it from a clean shell.`,

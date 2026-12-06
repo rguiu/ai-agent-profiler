@@ -65,14 +65,14 @@ export async function doctor(args: string[]): Promise<void> {
     .split(".")
     .map(Number);
   const zstdCapable = nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 15);
-  const nodeLevel = nodeMajor < 20 ? "fail" : zstdCapable ? "ok" : "warn";
+  const nodeLevel = nodeMajor < 22 ? "fail" : zstdCapable ? "ok" : "warn";
   checks.push({
     name: "node",
     level: nodeLevel,
     detail: `v${process.versions.node}`,
     fix:
       nodeLevel === "fail"
-        ? "install Node 20 or newer (Node 22.15+ for zstd capture parsing)"
+        ? "install Node 22 or newer (Node 22.15+ for zstd capture parsing)"
         : nodeLevel === "warn"
           ? "upgrade to Node 22.15+ for zstd response-body parsing; older Node falls back to gzip/br/deflate only"
           : undefined,

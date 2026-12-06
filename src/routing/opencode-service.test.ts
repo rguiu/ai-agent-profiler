@@ -155,6 +155,23 @@ describe("findRoutingHazards", () => {
     ]);
   });
 
+  it("reports OPENCODE_CONFIG pointing at a different file", () => {
+    expect(
+      findRoutingHazards({
+        origin: ORIGIN,
+        providers: PROVIDERS,
+        env: { OPENCODE_CONFIG: "/tmp/other-opencode.json" },
+        probe: probe({}),
+      }),
+    ).toEqual([
+      {
+        kind: "config",
+        sessionIds: [],
+        path: "/tmp/other-opencode.json",
+      },
+    ]);
+  });
+
   it("stays quiet for wrapper-free config and unrelated services", () => {
     expect(
       findRoutingHazards({
@@ -176,12 +193,14 @@ describe("formatRoutingHazards", () => {
     const lines = formatRoutingHazards([
       { kind: "service", pid: 13363, sessionIds: ["b47c"] },
       { kind: "env", sessionIds: ["b47c"] },
+      { kind: "config", sessionIds: [], path: "/tmp/other.json" },
     ]);
     const text = lines.join("\n");
     expect(text).toContain("pid 13363");
     expect(text).toContain("b47c");
     expect(text).toContain("opencode service stop");
     expect(text).toContain("OPENCODE_CONFIG_CONTENT");
+    expect(text).toContain("OPENCODE_CONFIG is set to /tmp/other.json");
   });
 
   it("prints nothing without hazards", () => {
