@@ -26,6 +26,7 @@ export default tseslint.config(
         window: "readonly",
         document: "readonly",
         location: "readonly",
+        localStorage: "readonly",
         fetch: "readonly",
         atob: "readonly",
         confirm: "readonly",
