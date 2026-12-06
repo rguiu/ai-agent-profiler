@@ -22,6 +22,9 @@ release is a stability checkpoint and adds release automation.
 - Updated `@modelcontextprotocol/sdk`, `smol-toml` and `zod`, and refreshed
   transitive dependencies. `npm audit --omit=dev` now reports zero
   vulnerabilities.
+- `aap demo` now uses the canonical `claude` client label instead of
+  `claude-code`, so its synthetic session no longer trips the malformed-client
+  health rule.
 
 ### Removed
 

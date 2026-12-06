@@ -38,11 +38,13 @@ aap doctor             # install/config/agent diagnostics
 
 ## Screenshots
 
-Screenshots use a sanitized demo dataset (generic paths, fake session ids).
+Screenshots use the synthetic `aap demo` dataset (generic paths, no captured sessions).
 
-![Dashboard](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/dashboard.png)
+| Light | Dark |
+| --- | --- |
+| ![Dashboard, light theme](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/dashboard-light.png) | ![Dashboard, dark theme](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/dashboard.png) |
 
-_Dashboard: spend, cache, top fixes, recent session health and cache idle gaps._
+_Dashboard: spend, cache, top fixes, session health and cache idle gaps._
 
 ![Sessions](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/sessions.png)
 
@@ -69,7 +71,7 @@ _Session detail: health issues with request evidence, cost, request timeline and
   points at the sessions and requests behind it.
 - **Aggregate comparison** — `aap compare --by model|client|harness|provider|project|kind|meta.<tag>`
   with cost/request, tokens/request, cache hit, tools, result tokens, errors and latency.
-- **Dashboard** — dark-mode web UI at `/ui`; API at the same port.
+- **Dashboard** — web UI at `/ui` with light and dark themes; API at the same port.
 - **Search / engineering memory** — FTS5 over prompts, responses, tools, edits, commands
   and errors, plus imported Claude Code/opencode transcripts.
 - **MCP server** — `aap mcp` exposes sessions, health, advice, comparison and search to an agent.

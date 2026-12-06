@@ -632,7 +632,7 @@ export function demoSessions(now: number = Date.now()): DemoSession[] {
   return [
     {
       id: claudeId,
-      client: "claude-code",
+      client: "claude",
       cwd: "/Users/dev/checkout-service",
       repo: "demo/checkout-service",
       startedAt: iso(now - 120 * MINUTE),
