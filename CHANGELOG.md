@@ -24,7 +24,12 @@ All notable changes to this project are documented here. The format follows
 - Config discovery respects `$XDG_CONFIG_HOME` for opencode.
 - The missing-config error now points at `aap install` instead of `./install.sh`.
 
-## [0.1.0] - TBD
+### Removed
+
+- The obsolete AISH planning section and `docs/aish-requirements.md`. The profiler
+  remains runtime-agnostic and evidence-driven.
+
+## [0.1.0] - 2026-12-06
 
 ### Added
 

@@ -1,7 +1,7 @@
 # Benchmarks
 
 A controlled way to compare how different coding agents (opencode, Claude Code, and
-eventually AISH) execute the **same** tasks against the **same** codebase — so AISH design
+other harnesses) execute the **same** tasks against the **same** codebase — so design
 decisions can be backed by measured profiler data instead of guesses.
 
 ## What it measures
@@ -45,10 +45,9 @@ Bundled fixtures:
 | `big-file`           | one ~220-line module (data + funcs)        | whole-file vs ranged reads (read amplification) |
 | `many-files`         | 40 tiny handler modules + a registry       | search / exploration cost (find the wrong file) |
 
-Each fixture maps onto AISH capabilities the profiler measures: `big-file` → ranged reads
-(#1) and result amplification (#3); `many-files` → repo-aware search (#2); all of them →
-context growth (#6) and duplicated tool-def overhead (#5). See
-[`docs/aish-requirements.md`](../docs/aish-requirements.md).
+Each fixture maps onto capabilities the profiler measures: `big-file` → ranged reads
+and result amplification; `many-files` → repo-aware search; all of them → context
+growth and duplicated tool-definition overhead.
 
 Pick one with `--fixture`:
 
@@ -230,8 +229,7 @@ node benchmarks/baselines.mjs            # writes benchmarks/BASELINES.md
 node benchmarks/baselines.mjs fix-bug    # a subset of tasks
 ```
 
-Those numbers are what fill the `Baseline:` slots in
-[`docs/aish-requirements.md`](../docs/aish-requirements.md).
+Those numbers are the baselines used to compare agents and harnesses on the same tasks.
 
 Sessions from a verified task are tagged `verify=pass|fail`, so you can filter baselines by
 task success (e.g. via the `raw_sql` MCP tool or `aap sessions`) — a token win only counts if
