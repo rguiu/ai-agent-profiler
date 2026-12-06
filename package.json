@@ -1,6 +1,6 @@
 {
   "name": "ai-agent-profiler",
-  "version": "1.0.0-rc.1",
+  "version": "0.2.0-rc.1",
   "type": "module",
   "description": "Local-first, read-only profiler for AI coding agents.",
   "license": "MIT",
