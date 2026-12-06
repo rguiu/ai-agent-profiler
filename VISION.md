@@ -51,20 +51,14 @@ Things humans currently cannot easily answer:
 - Design better AI-native tools that minimise token usage.
 - Determine which information agents actually consume versus ignore.
 
-## Relationship to AISH
+## Relationship to execution environments
 
-AISH is a future execution environment for coding agents — an AI-native shell, repository-aware tools, token-efficient commands, better context providers, smarter MCP servers, structured outputs instead of text dumps. It is not an assistant.
+The profiler is deliberately independent of any one agent runtime. It exists to produce
+evidence that guides the design of better tools, protocols, and execution environments —
+whatever those turn out to be.
 
-The profiler exists to generate the evidence that guides AISH.
-
-```
-Profiler → Evidence
-AISH     → Optimisation
-```
-
-No optimisation in AISH should exist because it "sounds like a good idea." Every optimisation should be backed by profiler data.
-
-Candidate AISH capabilities — each with a "hypothesis → profiler metric → baseline → target" slot to fill from benchmark data — are tracked in [`docs/aish-requirements.md`](docs/aish-requirements.md).
+No such change should exist because it "sounds like a good idea." Every optimisation
+should be backed by profiler data: a measured problem, a baseline, and a target.
 
 ## The research-first test
 

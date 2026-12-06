@@ -198,7 +198,7 @@ Per the "record first, analyse later" principle, and the read-only invariant:
 - **Ordered behavioural analysis** that needs signals not yet captured — e.g. "was a tool result actually referenced later?" (for pruning/summarisation evidence), and ordered `search → read(same file)` sequence detection (the current `inefficient_search` heuristic is aggregate co-occurrence).
 - **Multi-run benchmark aggregation** — distributions/scoring across repeated runs of the same task (single-run verify + tagging is done).
 - **MCP-server analysis** — call frequency, payload sizes, and token impact of an agent's _own_ MCP servers (distinct from our `aap mcp` introspection server).
-- **Any behaviour-changing feature** (response caching, MCP framework, request rewriting, an "optimize" mode that prunes/compacts the wire). These conflict with the "invisible proxy" principle; if ever built they must be an explicit, off-by-default `--optimize` mode, justified by a baseline metric and never regressing task success. See [`docs/aish-requirements.md`](docs/aish-requirements.md).
+- **Any behaviour-changing feature** (response caching, MCP framework, request rewriting, an "optimize" mode that prunes/compacts the wire). These conflict with the "invisible proxy" principle; if ever built they must be an explicit, off-by-default `--optimize` mode, justified by a baseline metric and never regressing task success.
 
 ---
 

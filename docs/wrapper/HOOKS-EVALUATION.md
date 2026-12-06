@@ -36,7 +36,7 @@ We are similar to rtk but deliberately more generic.
 
 **Our edge:** genericness. Because we intercept via PATH rather than a Claude-specific
 hook, the layer works for _any_ agent the profiler already proxies (opencode, Claude,
-future AISH). That is on-brand for a profiler that is explicitly agent-agnostic.
+and future harnesses). That is on-brand for a profiler that is explicitly agent-agnostic.
 
 **Where rtk is ahead:** its filters are **semantic** (group similar items, dedup repeated
 lines with counts, preserve the signal). Our current filters are mostly **positional**

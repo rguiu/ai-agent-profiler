@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Collect benchmark baselines from tagged profiler sessions and write a
-// markdown report that feeds the `Baseline:` slots in docs/aish-requirements.md.
+// markdown report for comparing agents and harnesses on the same tasks.
 //
 // For each task it runs `aap compare --task <task> --json`, groups the sessions
 // by agent, keeps only successful runs for mutating tasks (meta.verify === "pass"),
@@ -124,9 +124,8 @@ const header = [
   "",
   "Per task, the mean of each metric across captured runs, grouped by agent. For",
   "mutating tasks (fix-bug/add-feature) only `verify=pass` runs are counted, so a",
-  "baseline never rewards a run that failed the task. These numbers feed the",
-  "`Baseline:` slots in [`docs/aish-requirements.md`](../docs/aish-requirements.md);",
-  "the metric→capability mapping is noted inline there.",
+  "baseline never rewards a run that failed the task. These numbers are the baselines",
+  "used to compare agents and harnesses on the same tasks.",
   "",
   `Tasks: ${tasks.join(", ")}`,
   "",
