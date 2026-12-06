@@ -40,8 +40,8 @@ aap doctor             # install/config/agent diagnostics
 
 Screenshots use the synthetic `aap demo` dataset (generic paths, no captured sessions).
 
-| Light | Dark |
-| --- | --- |
+| Light                                                                                                              | Dark                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
 | ![Dashboard, light theme](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/dashboard-light.png) | ![Dashboard, dark theme](https://raw.githubusercontent.com/rguiu/ai-agent-profiler/main/docs/dashboard.png) |
 
 _Dashboard: spend, cache, top fixes, session health and cache idle gaps._
