@@ -1,0 +1,1 @@
+{"providers":["anthropic","openai"],"projects":["demo/analytics-dashboard","demo/checkout-service"],"tools":["Read","Bash"],"models":["claude-sonnet-4-5","deepseek-v4.1-flash"]}

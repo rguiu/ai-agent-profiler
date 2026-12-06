@@ -3,31 +3,100 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>AI Agent Profiler — static demo</title>
+    <script>
+      // Set the theme before first paint so there is no flash. An explicit
+      // choice wins; otherwise follow the operating system.
+      (() => {
+        const key = "aap-theme";
+        let saved = null;
+        try {
+          saved = localStorage.getItem(key);
+        } catch {
+          // localStorage can be unavailable in hardened browser profiles.
+        }
+        const system =
+          window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: light)").matches
+            ? "light"
+            : "dark";
+        document.documentElement.dataset.theme =
+          saved === "light" || saved === "dark" ? saved : system;
+      })();
+    </script>
     <link rel="stylesheet" href="styles.css" />
-    <script defer src="https://cloud.umami.is/script.js" data-website-id="e35c60a4-eaa1-47f9-b715-c751d4fe06e9"></script>
   </head>
   <body>
     <header>
-      <h1><a href="#/">AI Agent Profiler</a></h1>
-      <nav class="nav-bar">
+      <h1>
+        <a href="#/">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>AI Agent Profiler</span>
+        </a>
+      </h1>
+      <nav class="nav-bar" aria-label="Sections">
         <a href="#/" class="nav-link">Dashboard</a>
         <a href="#/sessions" class="nav-link">Sessions</a>
         <a href="#/models" class="nav-link">Models</a>
-        <a href="#/search" class="nav-link">Search</a>
-        <a href="#/introspections" class="nav-link">Introspections</a>
       </nav>
-      <button id="refresh" title="Reload current view">Refresh</button>
+      <div class="header-actions">
+        <button
+          id="theme-toggle"
+          class="icon-btn"
+          type="button"
+          aria-label="Switch theme"
+          title="Switch theme"
+        >
+          <svg
+            class="theme-icon icon-moon"
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+          </svg>
+          <svg
+            class="theme-icon icon-sun"
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="4" />
+            <path
+              d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+            />
+          </svg>
+        </button>
+        <button
+          id="refresh"
+          class="refresh-btn"
+          type="button"
+          title="Reload current view"
+        >
+          Refresh
+        </button>
+      </div>
     </header>
-    <div class="demo-note">
-      Static, read-only demo — obfuscated sample data.
-      Run <code>aap serve</code> locally for the live tool.
-    </div>
+    <div class="demo-note">Static, read-only demo — synthetic <code>aap demo</code> data. Run <code>aap serve</code> locally for the live tool.</div>
     <main id="app"></main>
     <footer>
-      Local-first profiler for AI coding agents.
+      Static demo · synthetic <code>aap demo</code> data ·
       <a href="https://github.com/rguiu/ai-agent-profiler">source</a>.
     </footer>
+    <script defer src="https://cloud.umami.is/script.js" data-website-id="e35c60a4-eaa1-47f9-b715-c751d4fe06e9"></script>
     <script type="module" src="app.js"></script>
   </body>
 </html>

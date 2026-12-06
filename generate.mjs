@@ -2,9 +2,10 @@
 // Snapshot a running AAP server to static JSON for gh-pages.
 // Usage: BASE=http://localhost:8299 node generate.mjs
 //
-// Fetches ALL endpoints (stats, latency, trend, idle-gaps, projects, models,
-// introspections, sessions, requests) so every UI tab works in the static demo.
-// Scrubs private data (paths, usernames, emails, API keys).
+// Fetches the endpoints the current dashboard uses (stats, latency, trend,
+// idle-gaps, health, advice, projects, models, sessions, requests) so every
+// linked tab works in the static demo. Scrubs private data (paths, usernames,
+// emails, API keys).
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -27,6 +28,15 @@ async function getJson(path) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${res.status} for ${path}`);
   return res.json();
+}
+
+async function getJsonOptional(path, fallback) {
+  try {
+    return await getJson(path);
+  } catch {
+    console.log(`  ${path}: unavailable, using fallback`);
+    return fallback;
+  }
 }
 
 function scrubText(s) {
@@ -173,19 +183,35 @@ async function main() {
 
   // Fetch all summary endpoints
   console.log("Fetching summary endpoints...");
-  const [tools, commands, kinds, latency, trend, idleGaps, projects, models, allSessions, introspections] =
-    await Promise.all([
-      getJson("/tools"),
-      getJson("/commands"),
-      getJson("/kinds"),
-      getJson("/stats/latency"),
-      getJson("/stats/trend?days=7"),
-      getJson("/stats/idle-gaps"),
-      getJson("/projects"),
-      getJson("/models"),
-      getJson("/sessions"),
-      getJson("/introspections"),
-    ]);
+  const [
+    tools,
+    commands,
+    kinds,
+    latency,
+    trend,
+    idleGaps,
+    projects,
+    models,
+    allSessions,
+    healthSessions,
+    advice,
+    searchStatus,
+    searchFacets,
+  ] = await Promise.all([
+    getJson("/tools"),
+    getJson("/commands"),
+    getJson("/kinds"),
+    getJson("/stats/latency"),
+    getJson("/stats/trend?days=7"),
+    getJson("/stats/idle-gaps"),
+    getJson("/projects"),
+    getJson("/models"),
+    getJson("/sessions"),
+    getJsonOptional("/health/sessions?limit=6", []),
+    getJsonOptional("/advice?limit=3", []),
+    getJsonOptional("/search/status", null),
+    getJsonOptional("/search/facets", null),
+  ]);
 
   // Write summary files
   await write("/tools", tools);
@@ -216,18 +242,11 @@ async function main() {
     cost: sum("cost"),
   });
 
-  // Write introspections
-  await write("/introspections", introspections);
-  if (Array.isArray(introspections)) {
-    for (const intro of introspections) {
-      try {
-        const detail = await getJson(`/introspections/${encodeURIComponent(intro.id)}`);
-        await write(`/introspections/${intro.id}`, detail);
-      } catch {
-        console.log(`  Introspection ${intro.id}: no detail available`);
-      }
-    }
-  }
+  // Dashboard extras and search index health
+  await write("/health/sessions?limit=6", healthSessions);
+  await write("/advice?limit=3", advice);
+  if (searchStatus) await write("/search/status", searchStatus);
+  if (searchFacets) await write("/search/facets", searchFacets);
 
   // Fetch per-session data
   let reqCount = 0;
