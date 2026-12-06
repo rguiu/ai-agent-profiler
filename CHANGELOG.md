@@ -17,6 +17,12 @@ release is a stability checkpoint and adds release automation.
 - Pre-release versions publish under the `next` dist-tag and create a GitHub
   pre-release instead of moving `latest`.
 
+### Fixed
+
+- Updated `@modelcontextprotocol/sdk`, `smol-toml` and `zod`, and refreshed
+  transitive dependencies. `npm audit --omit=dev` now reports zero
+  vulnerabilities.
+
 ### Removed
 
 - The obsolete AISH planning section and `docs/aish-requirements.md`. The profiler
