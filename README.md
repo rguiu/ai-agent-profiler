@@ -1,7 +1,6 @@
 # AI Agent Profiler
 
 [![npm version](https://img.shields.io/npm/v/ai-agent-profiler.svg)](https://www.npmjs.com/package/ai-agent-profiler)
-[![npm next](https://img.shields.io/npm/v/ai-agent-profiler/next.svg?label=npm%20next)](https://www.npmjs.com/package/ai-agent-profiler?activeTab=versions)
 [![CI](https://github.com/rguiu/ai-agent-profiler/actions/workflows/ci.yml/badge.svg)](https://github.com/rguiu/ai-agent-profiler/actions/workflows/ci.yml)
 
 A **local-first profiler for AI coding agents**. Point an agent at the proxy, use it
@@ -91,12 +90,6 @@ the previous behaviour).
 ```bash
 npm install -g ai-agent-profiler
 aap install
-```
-
-Pre-release builds are published under the `next` tag:
-
-```bash
-npm install -g ai-agent-profiler@next
 ```
 
 If your global npm prefix is not writable, use a user prefix:

@@ -5,11 +5,10 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is
 `0`, minor releases may contain breaking changes.
 
-## [0.2.0-rc.1] - 2026-12-06
+## [0.2.0] - 2026-12-06
 
-First 0.2 release candidate. Runtime behaviour is unchanged from `0.1.0` apart
-from the demo client label and patched dependencies; this release adds release
-automation.
+0.2.0 release. Runtime behaviour is unchanged from `0.1.0` apart from the demo
+client label and patched dependencies; this release adds release automation.
 
 ### Added
 
