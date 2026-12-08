@@ -46,6 +46,17 @@ intervalMs = 5000
 # Max requests indexed per tick (keeps each pass short).
 batchSize = 50
 
+[mcp]
+# Tool surface advertised by `aap mcp`.
+#   "query"   — `query` + `describe` (default): one read-only SELECT tool with
+#               hard result caps, plus a schema/worked-queries catalogue. The
+#               per-question macros are pre-built views (v_session_summary,
+#               v_request_detail, v_tool_breakdown, v_model_usage, v_idle_gaps).
+#   "classic" — the original 23 named tools, including the full-text search
+#               tools, for prompts written against them.
+# Override per run with AAP_MCP_SURFACE=query|classic.
+surface = "query"
+
 # Provider routes. The request path prefix /<session_id>/<provider>/ selects one.
 [providers.anthropic]
 upstream = "https://api.anthropic.com"

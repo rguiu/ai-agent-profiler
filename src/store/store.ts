@@ -79,11 +79,133 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_request ON tool_calls (request_id);
 
 `;
 
+// Read-only views so the questions the classic MCP tools answered are one
+// SELECT each. `query` is the whole MCP surface by default, so the joins live
+// here instead of in 22 tool implementations. Definitions are stable; a name
+// that already exists is left alone (CREATE VIEW IF NOT EXISTS).
+export const VIEWS = `
+CREATE VIEW IF NOT EXISTS v_session_summary AS
+SELECT s.id AS session_id,
+       s.client,
+       COALESCE(json_extract(s.meta, '$.harness'), s.client) AS harness,
+       s.cwd,
+       s.repo,
+       s.title,
+       s.summary,
+       s.started_at,
+       s.last_seen_at,
+       COUNT(r.id) AS request_count,
+       COALESCE(SUM(m.input_tokens), 0) + COALESCE(SUM(m.cached_input_tokens), 0) AS input_tokens,
+       COALESCE(SUM(m.cached_input_tokens), 0) AS cached_input_tokens,
+       COALESCE(SUM(m.cache_creation_input_tokens), 0) AS cache_creation_tokens,
+       COALESCE(SUM(m.output_tokens), 0) AS output_tokens,
+       COALESCE(SUM(m.cost), 0) AS cost,
+       COALESCE(SUM(m.tool_call_count), 0) AS tool_calls,
+       GROUP_CONCAT(DISTINCT r.provider) AS providers,
+       GROUP_CONCAT(DISTINCT m.model) AS models,
+       SUM(CASE WHEN r.error IS NOT NULL OR r.status >= 400 THEN 1 ELSE 0 END) AS error_requests
+FROM sessions s
+LEFT JOIN requests r ON r.session_id = s.id
+LEFT JOIN metrics m ON m.request_id = r.id
+GROUP BY s.id;
+
+CREATE VIEW IF NOT EXISTS v_request_detail AS
+SELECT r.id AS request_id,
+       r.session_id,
+       s.cwd,
+       s.repo,
+       r.provider,
+       r.method,
+       r.path,
+       r.started_at,
+       r.ended_at,
+       r.status,
+       r.latency_ms,
+       r.request_bytes,
+       r.response_bytes,
+       r.error AS request_error,
+       r.keep_alive,
+       m.model,
+       m.format,
+       m.kind,
+       m.input_tokens,
+       m.output_tokens,
+       m.cached_input_tokens,
+       m.cache_creation_input_tokens,
+       m.cost,
+       m.cost_source,
+       m.stop_reason,
+       m.streaming,
+       m.message_count,
+       m.system_tokens,
+       m.tools_defined,
+       m.tools_tokens,
+       (SELECT COUNT(*) FROM tool_calls tc WHERE tc.request_id = r.id) AS tool_call_count,
+       (SELECT COALESCE(SUM(tc.result_tokens), 0) FROM tool_calls tc WHERE tc.request_id = r.id) AS tool_result_tokens
+FROM requests r
+JOIN sessions s ON s.id = r.session_id
+LEFT JOIN metrics m ON m.request_id = r.id;
+
+CREATE VIEW IF NOT EXISTS v_tool_breakdown AS
+SELECT r.session_id AS session_id,
+       tc.name AS tool,
+       COUNT(*) AS calls,
+       COALESCE(SUM(tc.result_tokens), 0) AS result_tokens,
+       COALESCE(SUM(CASE WHEN tc.error = 'error' OR tc.error = 'timeout' THEN 1 ELSE 0 END), 0) AS error_count
+FROM tool_calls tc
+JOIN requests r ON r.id = tc.request_id
+GROUP BY r.session_id, tc.name;
+
+CREATE VIEW IF NOT EXISTS v_model_usage AS
+SELECT COALESCE(m.model, '(unknown)') AS model,
+       COALESCE(r.provider, '(unknown)') AS provider,
+       COUNT(*) AS requests,
+       COALESCE(SUM(m.input_tokens), 0) AS input_tokens,
+       COALESCE(SUM(m.cached_input_tokens), 0) AS cached_input_tokens,
+       COALESCE(SUM(m.cache_creation_input_tokens), 0) AS cache_creation_tokens,
+       COALESCE(SUM(m.output_tokens), 0) AS output_tokens,
+       COALESCE(SUM(m.cost), 0) AS cost,
+       CASE
+         WHEN SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.cached_input_tokens, 0)) > 0
+         THEN ROUND(100.0 * SUM(COALESCE(m.cached_input_tokens, 0))
+                    / SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.cached_input_tokens, 0)), 1)
+         ELSE 0
+       END AS cache_hit_pct
+FROM requests r
+LEFT JOIN metrics m ON m.request_id = r.id
+GROUP BY m.model, r.provider;
+
+CREATE VIEW IF NOT EXISTS v_idle_gaps AS
+SELECT session_id,
+       started_at,
+       prev_at,
+       ROUND((julianday(started_at) - julianday(prev_at)) * 86400000.0) AS gap_ms
+FROM (
+  SELECT r.session_id,
+         r.started_at,
+         LAG(r.started_at) OVER (PARTITION BY r.session_id ORDER BY r.started_at) AS prev_at
+  FROM requests r
+  WHERE r.started_at IS NOT NULL AND COALESCE(r.keep_alive, 0) = 0
+)
+WHERE prev_at IS NOT NULL;
+`;
+
 // A trace that cannot be read (deleted dir, corrupt NDJSON, unfinished write…)
 // is retried on the next parse tick, but only up to this many attempts, so a
 // permanently broken trace does not produce log lines forever. `aap parse --all`
 // still retries failed requests explicitly.
 export const PARSE_MAX_ATTEMPTS = 3;
+
+// Shape of one row from `PRAGMA table_info(...)`, used by the MCP `describe`
+// tool to publish the schema without hardcoding it.
+export interface SqliteColumn {
+  cid: number;
+  name: string;
+  type: string;
+  notnull: number;
+  dflt_value: string | null;
+  pk: number;
+}
 
 export interface RequestRow {
   id: string;
@@ -1393,6 +1515,40 @@ export class Store {
     return stmt.all(...params);
   }
 
+  /** Base tables in the profiler database — what `describe` publishes. */
+  listTables(): string[] {
+    return this.db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all()
+      .map((row) => (row as { name: string }).name);
+  }
+
+  /** Views created by `VIEWS` — one-query answers for the classic tools. */
+  listViews(): string[] {
+    return this.db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name",
+      )
+      .all()
+      .map((row) => (row as { name: string }).name);
+  }
+
+  tableColumns(name: string): SqliteColumn[] {
+    const known = this.db
+      .prepare(
+        "SELECT 1 AS ok FROM sqlite_master WHERE name = ? AND type IN ('table', 'view')",
+      )
+      .get(name) as { ok: number } | undefined;
+    if (!known) throw new Error(`Unknown table or view: ${name}`);
+    // PRAGMA takes no bind parameters; the name is validated above, and the
+    // quoting keeps odd table names from breaking out.
+    return this.db
+      .prepare(`PRAGMA table_info("${name.replaceAll('"', '""')}")`)
+      .all() as SqliteColumn[];
+  }
+
   recentSessions(limit = 100): Array<{
     id: string;
     client: string | null;
@@ -1457,6 +1613,8 @@ export function openStore(dir: string): Store {
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_tool_calls_tool_id ON tool_calls (tool_id)",
   );
+  // Views reference migrated columns, so they are created after ensureColumn.
+  db.exec(VIEWS);
   return new Store(db);
 }
 

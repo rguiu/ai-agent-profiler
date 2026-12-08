@@ -56,6 +56,18 @@ export const costSchema = z.object({
   builtin: z.boolean().default(true),
 });
 
+// Tool surface advertised by `aap mcp`.
+//   "query"   — `query` + `describe` (2 tools, hard result caps). Default.
+//   "classic" — the original 23 named tools, kept for existing prompts.
+// A 23-tool surface costs a model more than the answers are worth; `describe`
+// hands back the schema and worked queries on demand instead.
+export const mcpSurfaceValues = ["query", "classic"] as const;
+export type McpSurface = (typeof mcpSurfaceValues)[number];
+
+export const mcpSchema = z.object({
+  surface: z.enum(mcpSurfaceValues).default("query"),
+});
+
 export const configSchema = z.object({
   server: serverSchema.prefault({}),
   sessions: sessionsSchema.prefault({}),
@@ -63,6 +75,7 @@ export const configSchema = z.object({
   throttle: throttleSchema.prefault({}),
   search: searchSchema.prefault({}),
   cost: costSchema.prefault({}),
+  mcp: mcpSchema.prefault({}),
   providers: z
     .record(z.string(), providerSchema)
     .refine((p) => Object.keys(p).length > 0, {

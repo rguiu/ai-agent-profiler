@@ -2,6 +2,7 @@ export {
   Store,
   openStore,
   PARSE_MAX_ATTEMPTS,
+  VIEWS,
   _isReadOnlyQuery,
   type RequestRow,
   type RequestFinish,
@@ -26,4 +27,14 @@ export {
   type SessionAnalysis,
   type SessionContext,
   type SessionToolCall,
+  type SqliteColumn,
 } from "./store.js";
+
+export {
+  runCappedQuery,
+  QUERY_MAX_ROWS,
+  QUERY_MAX_CHARS,
+  QUERY_MAX_ROWS_CEILING,
+  type CappedQueryOptions,
+  type CappedQueryResult,
+} from "./capped-query.js";

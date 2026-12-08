@@ -109,6 +109,7 @@ async function startStack(): Promise<Stack> {
     throttle: { maxConcurrent: 8, maxQueued: 64, timeoutMs: 180000 },
     search: { enabled: false, intervalMs: 5000, batchSize: 50 },
     cost: { builtin: true },
+    mcp: { surface: "query" },
   };
   const store = openStore(dir);
   const registry = new SessionRegistry();

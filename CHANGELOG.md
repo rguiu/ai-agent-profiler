@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is
 `0`, minor releases may contain breaking changes.
 
+## [Unreleased]
+
+### Changed
+
+- `aap mcp` now advertises two tools instead of 23: `describe` (schema, views, and
+  worked queries) and `query` (one read-only SELECT, capped at 200 rows / 8000
+  chars, with a `--- TRUNCATED ---` marker when a cap is hit). The old 23 tools
+  remain available with `surface = "classic"` in `[mcp]` or
+  `AAP_MCP_SURFACE=classic`.
+
+### Added
+
+- Read-only views `v_session_summary`, `v_request_detail`, `v_tool_breakdown`,
+  `v_model_usage` and `v_idle_gaps`, created when the store opens, so the
+  questions the classic macros answered are one SELECT each.
+
 ## [0.2.0] - 2026-12-06
 
 0.2.0 release. Runtime behaviour is unchanged from `0.1.0` apart from the demo

@@ -109,6 +109,7 @@ function buildConfig(
     },
     search: { enabled: false, intervalMs: 5000, batchSize: 50 },
     cost: { builtin: true },
+    mcp: { surface: "query" },
   };
 }
 

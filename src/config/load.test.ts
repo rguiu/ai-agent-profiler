@@ -49,6 +49,21 @@ describe("loadConfig", () => {
     expect(config.server.port).toBe(9000);
   });
 
+  it("defaults the MCP surface to query and honours the switch", () => {
+    expect(loadConfig(writeConfig(MINIMAL), {}).mcp.surface).toBe("query");
+    expect(
+      loadConfig(writeConfig(MINIMAL), { AAP_MCP_SURFACE: "classic" }).mcp
+        .surface,
+    ).toBe("classic");
+    expect(
+      loadConfig(writeConfig(`${MINIMAL}\n[mcp]\nsurface = "classic"\n`), {})
+        .mcp.surface,
+    ).toBe("classic");
+    expect(() =>
+      loadConfig(writeConfig(MINIMAL), { AAP_MCP_SURFACE: "all" }),
+    ).toThrow(/AAP_MCP_SURFACE/);
+  });
+
   it("defaults bundled pricing on and honours AAP_COST_BUILTIN=0", () => {
     expect(loadConfig(writeConfig(MINIMAL), {}).cost.builtin).toBe(true);
     expect(

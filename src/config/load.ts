@@ -87,6 +87,16 @@ function applyEnvOverrides(config: Config, env: NodeJS.ProcessEnv): Config {
   if (builtinPricing !== undefined) {
     config.cost.builtin = !/^(0|false|no|off)$/i.test(builtinPricing.trim());
   }
+  const surface = env.AAP_MCP_SURFACE;
+  if (surface !== undefined) {
+    const value = surface.trim().toLowerCase();
+    if (value !== "query" && value !== "classic") {
+      throw new ConfigError(
+        `AAP_MCP_SURFACE must be "query" or "classic", got "${surface}"`,
+      );
+    }
+    config.mcp.surface = value;
+  }
   return config;
 }
 
