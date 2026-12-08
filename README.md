@@ -290,12 +290,44 @@ differ in length.
 
 ## MCP server
 
-`aap mcp` starts a stdio MCP server. Tools include `list_sessions`, `get_session`,
-`get_request`, `session_health`, `get_advice`, `compare`, `compare_groups`,
-`command_breakdown`, `stats`, `top_tools`, `idle_gaps`, `projects`,
-`session_timeline`, `session_lengths`, `raw_sql`, and the search tools
-(`search_history`, `search_edits`, `search_errors`, `find_previous_fix`,
-`recall_session`).
+`aap mcp` starts a stdio MCP server. By default it advertises **two tools**:
+
+- `describe` — the schema (every table and column with types), the `v_*` views, and
+  worked example queries for the questions the old per-question tools answered
+  (session summary, request detail, tool breakdown, session comparison, idle gaps,
+  health).
+- `query({ sql, max_rows? })` — one read-only `SELECT`. Results are capped at 200
+  rows / 8000 chars by default (`max_rows` may be raised to 1000); whichever cap
+  hits first truncates the result and appends a
+  `--- TRUNCATED: returned 200 of 10262 rows ... ---` marker so a model narrows the
+  query instead of assuming it has everything. Non-SELECT and multi-statement
+  input is rejected.
+
+Two tools instead of 23 keeps the tool definitions out of the context window; the
+schema and the joins arrive on demand. The deleted macros are preserved as
+read-only views, created at store open time:
+
+| View                | Replaces                                                |
+| ------------------- | ------------------------------------------------------- |
+| `v_session_summary` | `list_sessions`, `stats`, `projects`, `session_lengths` |
+| `v_request_detail`  | `get_session`, `get_request`, `search_requests`         |
+| `v_tool_breakdown`  | `top_tools`, `command_breakdown`                        |
+| `v_model_usage`     | `compare_groups --by model`, `/models`                  |
+| `v_idle_gaps`       | `idle_gaps`                                             |
+
+The original 23 tools (`list_sessions`, `get_session`, `get_request`,
+`session_health`, `get_advice`, `compare`, `compare_groups`, `command_breakdown`,
+`stats`, `top_tools`, `idle_gaps`, `projects`, `session_timeline`,
+`session_lengths`, `raw_sql`, plus `search_history`, `search_edits`,
+`search_errors`, `find_previous_fix`, `recall_session`) are still reachable:
+
+```toml
+[mcp]
+surface = "classic"   # default: "query"
+```
+
+or per-run with `AAP_MCP_SURFACE=classic aap mcp`. Classic mode is the only way to
+reach the full-text search index (`search.sqlite`); the `query` tool cannot see it.
 
 Add it to `opencode.json`:
 

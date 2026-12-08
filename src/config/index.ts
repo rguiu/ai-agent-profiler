@@ -15,8 +15,11 @@ export {
   storageSchema,
   searchSchema,
   costSchema,
+  mcpSchema,
+  mcpSurfaceValues,
   modelPricingSchema,
   type Config,
   type ProviderConfig,
   type ModelPricing,
+  type McpSurface,
 } from "./schema.js";

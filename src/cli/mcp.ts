@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig } from "../config/index.js";
+import { loadConfig, type McpSurface } from "../config/index.js";
 import { buildAdvice } from "../advice/index.js";
 import { parseComparisonDimension } from "../compare/dimensions.js";
 import { analyzeSessionHealth } from "../health/index.js";
@@ -21,7 +21,15 @@ import {
   type SearchHit,
   type SearchStore,
 } from "../search/index.js";
-import { openStore, type Store } from "../store/index.js";
+import {
+  openStore,
+  QUERY_MAX_CHARS,
+  QUERY_MAX_ROWS,
+  QUERY_MAX_ROWS_CEILING,
+  runCappedQuery,
+  type Store,
+} from "../store/index.js";
+import { describeCapabilities } from "./mcp-describe.js";
 
 function readEvents(traceFile: string): unknown[] | undefined {
   try {
@@ -535,6 +543,78 @@ function registerTools(server: McpServer, store: Store): void {
   );
 }
 
+// Default surface: one query tool plus the catalogue that makes the query tool
+// usable. Result caps are hard — a full-table SELECT was the main way an agent
+// blew its context through this server.
+export function registerQueryTools(server: McpServer, store: Store): void {
+  server.tool(
+    "query",
+    `Run one read-only SELECT against the profiler's SQLite database (sessions, requests, metrics, tool_calls, and the pre-built v_* views). Call describe() first for the schema, the views, and worked queries — it answers most questions without you writing SQL.
+
+Rules: a single SELECT statement (no PRAGMA, ATTACH, multiple statements, or CTEs starting with WITH). Name the columns you need — SELECT * on requests is 10k+ rows. Results are capped at ${QUERY_MAX_ROWS} rows / ${QUERY_MAX_CHARS} chars by default (max_rows up to ${QUERY_MAX_ROWS_CEILING}); a truncated result ends with a --- TRUNCATED --- marker stating how many rows were dropped, so narrow the query or aggregate instead of re-running it.`,
+    {
+      sql: z.string().describe("One read-only SELECT statement"),
+      max_rows: z
+        .number()
+        .optional()
+        .describe(
+          `Rows to return (default ${QUERY_MAX_ROWS}, max ${QUERY_MAX_ROWS_CEILING})`,
+        ),
+    },
+    async ({ sql, max_rows }) => {
+      try {
+        const result = runCappedQuery(store, sql, { maxRows: max_rows });
+        return {
+          content: [{ type: "text" as const, text: result.text }],
+        };
+      } catch (err) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Query error: ${(err as Error).message}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    },
+  );
+
+  server.tool(
+    "describe",
+    "Capability catalogue for this profiler: every table and column with types, the v_* views that replace the old per-question tools, and worked example queries (session summary, tool breakdown, compare sessions, idle gaps, health). Call this once, then use query(sql).",
+    {},
+    async () => jsonResult(describeCapabilities(store)),
+  );
+}
+
+export interface McpSurfaceDeps {
+  store: Store;
+  search: SearchStore | null;
+  surface: McpSurface;
+}
+
+/**
+ * Register the tools for one surface. "query" (default) is `query` + `describe`;
+ * "classic" is the original 23 named tools, still reachable for prompts written
+ * against them.
+ *
+ * Search tools need the FTS index, so classic mode exposes 17 store tools when
+ * search is disabled and 23 when it is enabled.
+ */
+export function registerMcpSurface(
+  server: McpServer,
+  deps: McpSurfaceDeps,
+): void {
+  if (deps.surface === "classic") {
+    registerTools(server, deps.store);
+    if (deps.search) registerSearchTools(server, deps.search);
+    return;
+  }
+  registerQueryTools(server, deps.store);
+}
+
 export async function mcp(): Promise<void> {
   const config = loadConfig();
   const store = openStore(config.storage.dir);
@@ -543,8 +623,11 @@ export async function mcp(): Promise<void> {
     : null;
 
   const server = new McpServer({ name: "aap", version: "1" });
-  registerTools(server, store);
-  if (searchStore) registerSearchTools(server, searchStore);
+  registerMcpSurface(server, {
+    store,
+    search: searchStore,
+    surface: config.mcp.surface,
+  });
 
   let closed = false;
   const closeStore = (): void => {
