@@ -14,13 +14,14 @@ import { shellProfilePath } from "./shell-profile.js";
  * merge is testable and never clobbers unrelated keys.
  */
 
-export type ClientId = "claude" | "opencode" | "pi" | "ollama";
+export type ClientId = "claude" | "opencode" | "pi" | "ollama" | "stackpilot";
 
 export const CLIENT_IDS: readonly ClientId[] = [
   "claude",
   "opencode",
   "pi",
   "ollama",
+  "stackpilot",
 ];
 
 /** Providers whose base URL an agent can be pointed at directly. */
@@ -34,6 +35,10 @@ export interface ClientPatchOptions {
   env?: NodeJS.ProcessEnv;
   /** `--cache-1h`: write Claude Code's native one-hour prompt cache TTL. */
   cacheTtl?: "1h";
+  /** Parsed config of the client, when `aap route` already loaded it. StackPilot
+   * keeps a single backend in `[provider].name`, so routing must respect the one
+   * already chosen instead of picking a provider for the user. */
+  existing?: Record<string, unknown> | null;
 }
 
 /** Base URL an agent should use for a provider. Mirrors `buildProviderEnv`:
@@ -138,6 +143,51 @@ export function piModelsPatch(
   return Object.keys(routeable).length > 0 ? { providers: routeable } : {};
 }
 
+/** Providers StackPilot can drive. It speaks the Anthropic wire protocol, and
+ * Ollama serves that protocol natively — which is why a local-model setup still
+ * routes through `/ollama`. Bedrock keeps the origin root: StackPilot builds the
+ * `/model/<id>/invoke…` path itself. */
+const STACKPILOT_PROVIDERS: readonly string[] = [
+  "ollama",
+  "anthropic",
+  "bedrock",
+];
+
+/**
+ * StackPilot: `~/.stackpilot/config.toml` `[provider]`.
+ *
+ * StackPilot has one transport per session, not one per provider, so the patch
+ * names exactly one: whatever the file already selected, else Ollama (local and
+ * credential-free), else the first available. Only `name` and `baseUrl` are
+ * written — the model, credentials and the rest of the file stay as they are.
+ */
+export function stackpilotConfigPatch(
+  origin: string,
+  providers: Providers,
+  opts: ClientPatchOptions = {},
+): Record<string, unknown> {
+  const current = isRecord(opts.existing?.provider)
+    ? opts.existing.provider
+    : undefined;
+  const selected = typeof current?.name === "string" ? current.name : undefined;
+  const name =
+    (selected !== undefined &&
+    STACKPILOT_PROVIDERS.includes(selected) &&
+    providers[selected]
+      ? selected
+      : STACKPILOT_PROVIDERS.find((candidate) => providers[candidate])) ?? null;
+  if (name === null) return {};
+
+  const cfg = providers[name]!;
+  return {
+    provider: {
+      name,
+      baseUrl:
+        name === "bedrock" ? origin : providerBaseUrl(origin, name, cfg, false),
+    },
+  };
+}
+
 /** Shallow-merge `patch` into `base`, recursing into plain objects. Arrays and
  * scalars from the patch replace the existing value. */
 export function mergeConfig(
@@ -174,6 +224,11 @@ export function clientConfigPath(client: ClientId, home: string): string {
       // Not a config file: ollama's launcher rewrites the agent's provider from
       // OLLAMA_HOST, so `aap route` owns a scoped function in the login profile.
       return shellProfilePath(home) ?? `${home}/.zshrc`;
+    case "stackpilot":
+      // TOML, unlike the JSON clients above. StackPilot honours
+      // $STACKPILOT_CONFIG, but routing the default path keeps the file it reads
+      // from a plain terminal in sync.
+      return `${home}/.stackpilot/config.toml`;
   }
 }
 
@@ -194,6 +249,8 @@ export function clientPatch(
       // OLLAMA_HOST carries no path, and the daemon is not a config file —
       // `aap route --write ollama` prints the export instead of editing .zshrc.
       return {};
+    case "stackpilot":
+      return stackpilotConfigPatch(origin, providers, opts);
   }
 }
 

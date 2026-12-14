@@ -8,6 +8,7 @@ import {
   opencodeConfigPatch,
   piModelsPatch,
   providerBaseUrl,
+  stackpilotConfigPatch,
 } from "./route-config.js";
 
 const ORIGIN = "http://127.0.0.1:8080";
@@ -220,5 +221,69 @@ describe("clientConfigPath", () => {
       "/h/.config/opencode/opencode.json",
     );
     expect(clientConfigPath("pi", "/h")).toBe("/h/.pi/agent/models.json");
+    expect(clientConfigPath("stackpilot", "/h")).toBe(
+      "/h/.stackpilot/config.toml",
+    );
+  });
+});
+
+describe("stackpilotConfigPatch", () => {
+  const withOllama = {
+    ...providers,
+    ollama: { upstream: "http://127.0.0.1:11434" },
+  };
+
+  it("routes to Ollama by default: local and credential-free", () => {
+    expect(stackpilotConfigPatch(ORIGIN, withOllama)).toEqual({
+      provider: { name: "ollama", baseUrl: `${ORIGIN}/ollama` },
+    });
+  });
+
+  it("routes to the Anthropic upstream when Ollama is not configured", () => {
+    expect(stackpilotConfigPatch(ORIGIN, providers)).toEqual({
+      provider: { name: "anthropic", baseUrl: `${ORIGIN}/anthropic` },
+    });
+  });
+
+  it("keeps the provider the config already chose", () => {
+    // A Claude setup must not be silently repointed at a local model.
+    expect(
+      stackpilotConfigPatch(ORIGIN, withOllama, {
+        existing: {
+          provider: { name: "anthropic", model: "claude-haiku-4-5" },
+        },
+      }),
+    ).toEqual({
+      provider: { name: "anthropic", baseUrl: `${ORIGIN}/anthropic` },
+    });
+  });
+
+  it("leaves the origin bare for Bedrock, which appends its own model path", () => {
+    expect(
+      stackpilotConfigPatch(ORIGIN, withOllama, {
+        existing: { provider: { name: "bedrock" } },
+      }),
+    ).toEqual({ provider: { name: "bedrock", baseUrl: ORIGIN } });
+  });
+
+  it("only writes the transport keys, never the model or credentials", () => {
+    const patch = stackpilotConfigPatch(ORIGIN, withOllama, {
+      existing: { provider: { name: "ollama" }, maxTokens: 32000 },
+    });
+    expect(Object.keys(patch.provider as object).sort()).toEqual([
+      "baseUrl",
+      "name",
+    ]);
+    expect(configHasPatch({ provider: { name: "ollama" } }, patch)).toBe(false);
+  });
+
+  it("skips a config file that names a provider aap does not serve", () => {
+    expect(
+      stackpilotConfigPatch(
+        ORIGIN,
+        {},
+        { existing: { provider: { name: "x" } } },
+      ),
+    ).toEqual({});
   });
 });

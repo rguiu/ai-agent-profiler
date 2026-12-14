@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { loadConfig, withBuiltinProviders } from "../config/index.js";
 import {
   CLIENT_IDS,
@@ -38,7 +39,7 @@ const MARKER_VERSION = 1;
 interface Marker {
   version: number;
   origin: string;
-  files: { path: string; existed: boolean; kind?: "json" | "shell" }[];
+  files: { path: string; existed: boolean; kind?: "json" | "shell" | "toml" }[];
 }
 
 interface Options {
@@ -87,9 +88,14 @@ export async function route(args: string[]): Promise<void> {
       if (path !== null) applied.push({ client, path });
       continue;
     }
+    const path = clientConfigPath(client, homedir());
+    // StackPilot's config is TOML; the other clients' files are JSON.
+    const toml = client === "stackpilot";
+    const existing = toml ? readToml(path) : readJson(path);
     const patch = clientPatch(client, origin, config.providers, {
       env: process.env,
       cacheTtl: opts.cacheTtl,
+      existing: existing === "broken" ? null : existing,
     });
     if (Object.keys(patch).length === 0) {
       console.log(
@@ -97,8 +103,6 @@ export async function route(args: string[]): Promise<void> {
       );
       continue;
     }
-    const path = clientConfigPath(client, homedir());
-    const existing = readJson(path);
     if (existing === "broken") {
       console.log(
         `\n${label(client)}: ${displayPath(path)} is not valid JSON — fix it first, nothing written`,
@@ -119,7 +123,11 @@ export async function route(args: string[]): Promise<void> {
       console.log(`  ...already routed, left untouched`);
       continue;
     }
-    applyPatch(path, existing, patch, origin);
+    if (toml) {
+      applyTomlPatch(path, existing, patch, origin);
+    } else {
+      applyPatch(path, existing, patch, origin);
+    }
     applied.push({ client, path });
     console.log(
       `  wrote:  ${displayPath(path)} (original kept as ${BACKUP_SUFFIX})`,
@@ -142,6 +150,12 @@ export async function route(args: string[]): Promise<void> {
       console.log(
         `as unattributed-<client>-… and split after [sessions].idleTimeoutMs.`,
       );
+      if (applied.some((entry) => entry.client === "stackpilot")) {
+        console.log(
+          `StackPilot sends x-stackpilot-session, so its runs are attributed per`,
+        );
+        console.log(`conversation on both the Anthropic and Ollama routes.`);
+      }
       console.log(`Undo with \`aap route --undo\`.`);
       if (applied.some((entry) => entry.client === "ollama")) {
         console.log(
@@ -174,7 +188,7 @@ function parseArgs(args: string[]): Options {
     else if (arg === "--cache-1h") cacheTtl = "1h";
     else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: aap route [--write] [--undo] [--cache-1h] [claude|opencode|pi|ollama ...]",
+        "Usage: aap route [--write] [--undo] [--cache-1h] [claude|opencode|pi|ollama|stackpilot ...]",
       );
       process.exit(0);
     } else if ((CLIENT_IDS as readonly string[]).includes(arg)) {
@@ -341,7 +355,7 @@ function recordMarker(
   path: string,
   existed: boolean,
   origin: string,
-  kind: "json" | "shell",
+  kind: "json" | "shell" | "toml",
 ): void {
   const markerPath = markerPathFor(homedir());
   const marker = readMarker(markerPath);
@@ -416,6 +430,38 @@ function markerPathFor(home: string): string {
 }
 
 /** Parsed config, `null` when the file doesn't exist, `"broken"` when invalid. */
+function readToml(path: string): Record<string, unknown> | null | "broken" {
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = parseToml(readFileSync(path, "utf8")) as unknown;
+    if (typeof parsed !== "object" || parsed === null) return "broken";
+    return parsed as Record<string, unknown>;
+  } catch {
+    return "broken";
+  }
+}
+
+/**
+ * Same contract as applyPatch, for a TOML client. smol-toml cannot round-trip
+ * comments, so the backup is the only copy of the file as the user wrote it.
+ */
+function applyTomlPatch(
+  path: string,
+  existing: Record<string, unknown> | null,
+  patch: Record<string, unknown>,
+  origin: string,
+): void {
+  const merged = mergeConfig(existing ?? {}, patch);
+  mkdirSync(dirname(path), { recursive: true });
+  const backup = path + BACKUP_SUFFIX;
+  if (existing !== null && !existsSync(backup)) {
+    writeFileSync(backup, readFileSync(path));
+  }
+  writeFileSync(path, stringifyToml(merged) + "\n");
+  recordMarker(path, existing !== null, origin, "toml");
+}
+
+/** Parsed config, `null` when the file doesn't exist, `"broken"` when invalid. */
 function readJson(path: string): Record<string, unknown> | null | "broken" {
   if (!existsSync(path)) return null;
   try {
@@ -468,6 +514,7 @@ function label(client: ClientId): string {
     opencode: "opencode",
     pi: "pi",
     ollama: "ollama",
+    stackpilot: "stackpilot",
   }[client].padEnd(11);
 }
 

@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { route } from "./route.js";
 
 const CONFIG = `
@@ -314,5 +315,54 @@ describe("aap route ollama", () => {
     expect(readFileSync(profile(), "utf8")).toBe(
       "export OLLAMA_HOST=http://127.0.0.1:1\n",
     );
+  });
+});
+
+describe("aap route stackpilot", () => {
+  const CONFIG_WITH_OLLAMA = `${CONFIG}
+[providers.ollama]
+upstream = "http://127.0.0.1:11434"
+`;
+
+  it("writes [provider] into the TOML config and keeps the rest", async () => {
+    writeFileSync(configPath, CONFIG_WITH_OLLAMA);
+    const stackpilotConfig = join(home, ".stackpilot/config.toml");
+    mkdirSync(dirname(stackpilotConfig), { recursive: true });
+    writeFileSync(
+      stackpilotConfig,
+      'maxTokens = 32000\n\n[provider]\nname = "ollama"\nmodel = "local"\n',
+    );
+
+    await route(["--write", "stackpilot"]);
+
+    const written = parseToml(readFileSync(stackpilotConfig, "utf8")) as {
+      maxTokens: number;
+      provider: { name: string; model: string; baseUrl: string };
+    };
+    expect(written.maxTokens).toBe(32000);
+    expect(written.provider.name).toBe("ollama");
+    expect(written.provider.model).toBe("local");
+    expect(written.provider.baseUrl).toBe("http://127.0.0.1:1/ollama");
+  });
+
+  it("creates the file when there is none, then removes it on --undo", async () => {
+    writeFileSync(configPath, CONFIG_WITH_OLLAMA);
+    const stackpilotConfig = join(home, ".stackpilot/config.toml");
+
+    await route(["--write", "stackpilot"]);
+    expect(existsSync(stackpilotConfig)).toBe(true);
+
+    await route(["--undo"]);
+    expect(existsSync(stackpilotConfig)).toBe(false);
+  });
+
+  it("refuses to touch a broken TOML file", async () => {
+    writeFileSync(configPath, CONFIG_WITH_OLLAMA);
+    const stackpilotConfig = join(home, ".stackpilot/config.toml");
+    mkdirSync(dirname(stackpilotConfig), { recursive: true });
+    writeFileSync(stackpilotConfig, "this is not = = toml");
+
+    await route(["--write", "stackpilot"]);
+    expect(readFileSync(stackpilotConfig, "utf8")).toBe("this is not = = toml");
   });
 });
