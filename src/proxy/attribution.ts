@@ -23,6 +23,10 @@ export const SESSION_HEADERS = [
   // subagents stay in one session instead of splitting per child.
   "x-opencode-session",
   "x-opencode-session-id",
+  // StackPilot names its sessions the same way opencode does. It needs its own
+  // channel because the generic `x-aap-session` is dropped for Ollama traffic
+  // (see sessionIdFromHeaders), and StackPilot runs local models over that route.
+  "x-stackpilot-session",
 ] as const;
 
 /** Same shape route.ts accepts for path session ids — it becomes a directory. */

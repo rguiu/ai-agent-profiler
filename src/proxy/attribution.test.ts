@@ -41,6 +41,19 @@ describe("sessionIdFromHeaders", () => {
     ).toBeNull();
   });
 
+  it("reads StackPilot's session id on the route that drops x-aap-session", () => {
+    const headers = {
+      "x-aap-session": "generic",
+      "x-stackpilot-session": "5adb13e2-0d47-4f19-9a33-8e1f2c3d4b5a",
+    };
+    expect(sessionIdFromHeaders(headers)).toBe("generic");
+    // Ollama traffic asks for includeExplicit:false; the agent's own header
+    // must survive so a local-model session still lands in one trace.
+    expect(sessionIdFromHeaders(headers, { includeExplicit: false })).toBe(
+      "5adb13e2-0d47-4f19-9a33-8e1f2c3d4b5a",
+    );
+  });
+
   it("reads opencode's root session id, not the subagent child", () => {
     expect(
       sessionIdFromHeaders({
