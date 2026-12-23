@@ -105,8 +105,11 @@ so there is no `codec` column and compressed and uncompressed traces coexist
 indefinitely. Every consumer — parse, index, API, MCP — reads through that one
 module, so a compressed trace is explored exactly like a plain one. Live traces
 are never touched: compression needs `ended_at` set and an mtime outside the
-idle window. The index is unaffected; `metrics`, `tool_calls`, and `search.sqlite`
-hold everything that is queried.
+idle window. It is a manual, offline sweep — `aap serve`'s background ticks only
+parse, index and prune, so nothing compresses itself — and because the cutoff is
+a sliding window, the most recent N days (default 7) stay plain until a sweep
+runs with a lower `--older-than`. The index is unaffected; `metrics`,
+`tool_calls`, and `search.sqlite` hold everything that is queried.
 
 **SQLite index (derived, queryable).** Plain SQL, no ORM. Current tables:
 

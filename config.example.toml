@@ -23,6 +23,8 @@ idleTimeoutMs = 300000
 # Traces may be compressed in place to `.ndjson.zst` with `aap compress`
 # (zstd, --older-than, --dry-run). There is nothing to configure: readers sniff
 # the codec, so compressed and plain traces coexist. Live traces are skipped.
+# Nothing compresses automatically — `aap serve` never sweeps — so schedule it
+# (cron/launchd) if you want it recurring.
 dir = "data"
 
 [throttle]

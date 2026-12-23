@@ -206,7 +206,12 @@ and `GET /requests/<id>?events=1` still returns the full event stream.
 
 Only finished traces older than the cutoff are touched — a trace the proxy may
 still be appending to is skipped — so it is safe to run while `aap serve` is
-up. Nothing schedules it for you; a weekly cron entry is enough:
+up. **Nothing runs it automatically:** `aap serve`'s background ticks only
+parse, index and prune idle sessions, and `aap install` schedules nothing. The
+7-day default is a sliding window, so every sweep leaves the most recent 7 days
+plain, and those traces only become eligible as they age. Lower the cutoff if
+you want a shorter plain tail (`--older-than 1d`, or `--older-than 0d` for
+"everything finished"). To make it recurring, add one cron entry:
 
 ```cron
 0 4 * * 1  aap compress --json >> ~/.aap/compress.log 2>&1
