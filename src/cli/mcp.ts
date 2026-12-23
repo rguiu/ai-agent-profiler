@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -22,15 +21,11 @@ import {
   type SearchStore,
 } from "../search/index.js";
 import { openStore, type Store } from "../store/index.js";
+import { readTraceEventsSync } from "../trace/read.js";
 
 function readEvents(traceFile: string): unknown[] | undefined {
   try {
-    const content = readFileSync(traceFile, "utf8");
-    return content
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    return readTraceEventsSync(traceFile);
   } catch {
     return undefined;
   }

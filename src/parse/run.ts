@@ -1,8 +1,8 @@
-import { readFile } from "node:fs/promises";
 import type { Config } from "../config/index.js";
 import { resolveCost } from "../pricing/index.js";
 import { detectRepo } from "../session/index.js";
 import { PARSE_MAX_ATTEMPTS, type Store } from "../store/index.js";
+import { readTraceEvents as readTraceEventsFromDisk } from "../trace/read.js";
 import {
   extractResponseText,
   parseTrace,
@@ -187,11 +187,5 @@ function backfillLocation(
 }
 
 export async function readTraceEvents(file: string): Promise<TraceEvent[]> {
-  const content = await readFile(file, "utf8");
-  const events: TraceEvent[] = [];
-  for (const line of content.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed) events.push(JSON.parse(trimmed) as TraceEvent);
-  }
-  return events;
+  return readTraceEventsFromDisk<TraceEvent>(file);
 }

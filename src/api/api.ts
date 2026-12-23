@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { parseComparisonDimension } from "../compare/dimensions.js";
 import { buildAdvice } from "../advice/index.js";
 import { analyzeSessionHealth } from "../health/index.js";
@@ -19,6 +19,7 @@ import {
   type SearchStore,
 } from "../search/index.js";
 import type { Store } from "../store/index.js";
+import { readTraceEventsSync } from "../trace/read.js";
 
 export function handleApi(
   req: IncomingMessage,
@@ -435,13 +436,7 @@ function wantsEvents(req: IncomingMessage): boolean {
 
 function readEvents(traceFile: string): unknown[] {
   try {
-    const content = readFileSync(traceFile, "utf8");
-    const events: unknown[] = [];
-    for (const line of content.split("\n")) {
-      const trimmed = line.trim();
-      if (trimmed) events.push(JSON.parse(trimmed));
-    }
-    return events;
+    return readTraceEventsSync(traceFile);
   } catch {
     return [];
   }
