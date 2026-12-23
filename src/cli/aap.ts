@@ -7,6 +7,7 @@ import { checkRegressions } from "./check.js";
 import { cleanup } from "./cleanup.js";
 import { commands } from "./commands.js";
 import { compareSessions } from "./compare.js";
+import { compress } from "./compress.js";
 import { demo } from "./demo.js";
 import { doctor } from "./doctor.js";
 import { exportSession } from "./export.js";
@@ -57,6 +58,7 @@ Usage:
   aap top              Live view of the newest session (--once, --json)
   aap statusline       One-line spend/cache summary for a shell status bar
   aap index [--all]    Build the full-text search index from captured traces
+  aap compress         Compress old traces in place (default >7d; --dry-run)
   aap import           Import agent transcripts (Claude Code, opencode, Codex, Gemini)
   aap search <query>   Search indexed history (prompts, responses, tools, errors)
   aap sessions         List captured sessions (rm <id> to delete)
@@ -101,6 +103,9 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "index":
       await index(argv.slice(1));
+      return;
+    case "compress":
+      compress(argv.slice(1));
       return;
     case "import":
       importTranscripts(argv.slice(1));

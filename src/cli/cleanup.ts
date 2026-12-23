@@ -3,22 +3,14 @@ import { join, relative, resolve } from "node:path";
 import { loadConfig } from "../config/index.js";
 import { openSearchStore, type SearchStore } from "../search/index.js";
 import { openStore, type SessionSummary } from "../store/index.js";
+import { isTraceFile } from "../trace/read.js";
+import { parseDuration } from "./duration.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Deliberately longer than Claude Code's own 30-day transcript retention: data
 // that survived this long is worth keeping, and deleting it is irreversible.
 const DEFAULT_RETENTION_DAYS = 90;
 const DEFAULT_KEEP = 100;
-
-function parseDuration(arg: string): number | null {
-  const m = arg.match(/^(\d+)\s*(d|day|days|w|week|weeks)$/i);
-  if (!m) return null;
-  const n = parseInt(m[1]!, 10);
-  const unit = m[2]!.toLowerCase();
-  if (unit === "w" || unit === "week" || unit === "weeks")
-    return n * 7 * 24 * 60 * 60 * 1000;
-  return n * 24 * 60 * 60 * 1000;
-}
 
 function daysAgo(ms: number): Date {
   return new Date(Date.now() - ms);
@@ -177,12 +169,13 @@ export function cleanup(args: string[]): void {
             }
             orphanCount++;
           } else {
-            // session exists but check for orphaned .ndjson files inside
+            // session exists but check for orphaned trace files inside
+            // (plain or compressed — either suffix is a valid trace)
             const sessionDir = join(tracesDir, entry.name);
             const dbRequestIds = getSessionTraceFiles(store, entry.name);
 
             for (const file of readdirSync(sessionDir)) {
-              if (!file.endsWith(".ndjson")) continue;
+              if (!isTraceFile(file)) continue;
               const filePath = join(sessionDir, file);
               const fullPath = resolve(filePath);
               if (!dbRequestIds.has(fullPath) && !dbRequestIds.has(filePath)) {

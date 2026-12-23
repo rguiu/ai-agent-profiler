@@ -404,6 +404,8 @@ export interface SessionAnalysis {
 export class Store {
   private readonly upsertSessionStmt;
   private readonly insertRequestStmt;
+  private readonly setTraceFileStmt;
+  private readonly compressTargetsStmt;
   private readonly finishRequestStmt;
   private readonly allTargetsStmt;
   private readonly pendingTargetsStmt;
@@ -450,6 +452,16 @@ export class Store {
     this.insertRequestStmt = db.prepare(`
       INSERT INTO requests (id, session_id, provider, method, path, trace_file, started_at, keep_alive)
       VALUES (@id, @session_id, @provider, @method, @path, @trace_file, @started_at, @keep_alive)
+    `);
+    this.setTraceFileStmt = db.prepare(
+      "UPDATE requests SET trace_file = ? WHERE id = ?",
+    );
+    this.compressTargetsStmt = db.prepare(`
+      SELECT id, trace_file FROM requests
+      WHERE trace_file IS NOT NULL
+        AND ended_at IS NOT NULL
+        AND ended_at < @cutoff
+      ORDER BY started_at ASC, id ASC
     `);
     this.finishRequestStmt = db.prepare(`
       UPDATE requests SET
@@ -1333,6 +1345,21 @@ export class Store {
       this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sid);
     });
     txn(id);
+  }
+
+  /** Finished requests whose trace is older than `cutoffIso`, for `aap compress`. */
+  traceFilesToCompress(cutoffIso: string): Array<{
+    id: string;
+    trace_file: string;
+  }> {
+    return this.compressTargetsStmt.all({ cutoff: cutoffIso }) as Array<{
+      id: string;
+      trace_file: string;
+    }>;
+  }
+
+  setTraceFile(requestId: string, traceFile: string): void {
+    this.setTraceFileStmt.run(traceFile, requestId);
   }
 
   getSessionTraceFiles(sessionId: string): string[] {
