@@ -20,6 +20,9 @@ idleTimeoutMs = 300000
 
 [storage]
 # Directory for the SQLite index (aap.sqlite) and raw NDJSON traces (traces/).
+# Traces may be compressed in place to `.ndjson.zst` with `aap compress`
+# (zstd, --older-than, --dry-run). There is nothing to configure: readers sniff
+# the codec, so compressed and plain traces coexist. Live traces are skipped.
 dir = "data"
 
 [throttle]

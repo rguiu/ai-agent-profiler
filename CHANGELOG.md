@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is
 `0`, minor releases may contain breaking changes.
 
+## [Unreleased]
+
+### Added
+
+- `aap compress` compresses finished raw traces in place (zstd, `--older-than`,
+  `--level`, `--dry-run`). Traces stay fully explorable: the codec is sniffed
+  from magic bytes on read, so parse, the search index, the API and MCP read
+  compressed and uncompressed traces identically. Live traces are skipped.
+
 ## [0.2.0] - 2026-12-06
 
 0.2.0 release. Runtime behaviour is unchanged from `0.1.0` apart from the demo

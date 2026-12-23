@@ -91,10 +91,22 @@ The **capture core is complete** — the profiler reliably records raw, high-fid
 **Raw traces (source of truth).** Append-only NDJSON, one directory per session:
 
 ```
-traces/<session_id>/<request_id>.ndjson
+traces/<session_id>/<request_id>.ndjson          # plain
+traces/<session_id>/<request_id>.ndjson.zst      # after `aap compress`
 ```
 
 Each line is one event: `request`, `request_body`, `response`, `response_body`, `error`, `end` (a terminal summary with status, latency, and byte totals). Secrets are redacted before writing.
+
+Traces may be compressed in place by `aap compress`, which rewrites finished
+requests older than a cutoff (default 7 days) to a `.ndjson.zst` sibling, verifies
+the round-trip, updates `requests.trace_file`, and only then unlinks the
+original. The codec is detected from the file's magic bytes on read (`src/trace/read.ts`),
+so there is no `codec` column and compressed and uncompressed traces coexist
+indefinitely. Every consumer — parse, index, API, MCP — reads through that one
+module, so a compressed trace is explored exactly like a plain one. Live traces
+are never touched: compression needs `ended_at` set and an mtime outside the
+idle window. The index is unaffected; `metrics`, `tool_calls`, and `search.sqlite`
+hold everything that is queried.
 
 **SQLite index (derived, queryable).** Plain SQL, no ORM. Current tables:
 

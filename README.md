@@ -143,6 +143,7 @@ aap run <agent>           # or launch an agent with a pinned session: aap run cl
 aap run --meta task=fix-bug --meta harness=opencode opencode
 aap parse [--all]         # derive metrics from captured traces
 aap index [--all]         # build the full-text search index
+aap compress              # compress finished traces older than 7 days in place
 aap import                # import Claude Code / opencode / Codex / Gemini transcripts
 ```
 
@@ -187,7 +188,31 @@ aap --version
 ## Data hygiene
 
 `aap` never deletes on its own — traces and sessions stay until you ask. When
-the store gets large:
+the store gets large, compress the raw traces before deleting anything:
+
+```bash
+aap compress --dry-run                # show candidate requests and bytes saved
+aap compress                          # compress finished traces older than 7 days
+aap compress --older-than 30d         # only sweep month-old traffic
+aap compress --level 19               # denser, slower pass
+```
+
+Raw traces are almost all request bodies (the replayed conversation history),
+so they compress well — expect roughly 2–4×. Compression is lossless and
+invisible to everything above it: the codec is detected from the file's magic
+bytes on read, so `aap parse`, `aap index`, `aap search`, the dashboard and the
+MCP `get_request` tool read a `.ndjson.zst` exactly like a plain `.ndjson`,
+and `GET /requests/<id>?events=1` still returns the full event stream.
+
+Only finished traces older than the cutoff are touched — a trace the proxy may
+still be appending to is skipped — so it is safe to run while `aap serve` is
+up. Nothing schedules it for you; a weekly cron entry is enough:
+
+```cron
+0 4 * * 1  aap compress --json >> ~/.aap/compress.log 2>&1
+```
+
+Then delete, once you are sure:
 
 ```bash
 aap cleanup --dry-run                 # show what would go (nothing is deleted)
@@ -196,9 +221,13 @@ aap cleanup --keep 200                # keep the 200 most recent sessions
 aap cleanup --empty --orphaned        # zero-request sessions, stray trace files
 ```
 
-The age default is 90 days, deliberately longer than Claude Code's 30-day
-transcript retention: whatever still exists is worth keeping. Deleting a
+The cleanup age default is 90 days, deliberately longer than Claude Code's
+30-day transcript retention: whatever still exists is worth keeping. Deleting a
 session also removes its trace files and its search-index chunks.
+
+Upgrading note: traces compressed to `.ndjson.zst` can only be read by a build
+that includes `aap compress`. Upgrade every install that points at the store
+before compressing, or leave the old ones plain.
 
 ### What aap does and does not own
 
